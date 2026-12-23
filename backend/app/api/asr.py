@@ -59,7 +59,8 @@ async def export_docx(payload: ExportDocxRequest) -> Response:
     from docx.shared import Pt, RGBColor
 
     doc = Document()
-    doc.add_heading("Transkripsiya", level=0)
+    # "Bayonnoma" lets the classifier file it as a hearing transcript.
+    doc.add_heading("Majlis bayonnomasi loyihasi", level=0)
 
     info: list[str] = []
     if payload.meta.get("language"):

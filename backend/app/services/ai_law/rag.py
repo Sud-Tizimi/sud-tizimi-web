@@ -159,6 +159,57 @@ def retrieve_case_sources(
     return _retrieve_case_from_demo_base(query, domains=domains, limit=limit)
 
 
+def link_sources_to_facts(
+    sources: List[AIMatchedSource], synthesis: AICaseFactualSynthesis
+) -> List[AIMatchedSource]:
+    """Attach every fact to the one retrieved source whose wording is closest.
+
+    The UI draws these links as the path from evidence to law, so they come
+    from shared legal vocabulary and are never guessed: a fact that shares no
+    term with any source stays unlinked. A term found in most facts ("qarz" in
+    a debt case) says little about which article applies, so it weighs less.
+    """
+    keywords = {(chunk.law, chunk.article): chunk.keywords for chunk in LEGAL_KNOWLEDGE_BASE}
+    facts = [(fact.fact_id, _case_tokens(fact.statement)) for fact in synthesis.facts]
+    source_terms = [
+        {
+            word
+            for word in _case_tokens(
+                " ".join([source.title, *keywords.get((source.law, source.article), ())])
+            )
+            if len(word) >= _MIN_STEM
+        }
+        for source in sources
+    ]
+
+    def has(words: Set[str], term: str) -> bool:
+        return any(_same_stem(word, term) for word in words)
+
+    weight = {
+        term: 1 / max(1, sum(has(words, term) for _, words in facts))
+        for term in set().union(*source_terms)
+    }
+    linked: List[List[str]] = [[] for _ in sources]
+    for fact_id, words in facts:
+        scores = [sum(weight[t] for t in terms if has(words, t)) for terms in source_terms]
+        best = max(scores, default=0)
+        if best > 0:
+            linked[scores.index(best)].append(fact_id)
+    return [
+        source.model_copy(update={"fact_ids": fact_ids})
+        for source, fact_ids in zip(sources, linked)
+    ]
+
+
+_MIN_STEM = 4
+
+
+def _same_stem(left: str, right: str) -> bool:
+    """Uzbek and Russian add endings, so "qarzni" and "qarzdor" match "qarz"."""
+    shorter, longer = sorted((left, right), key=len)
+    return len(shorter) >= _MIN_STEM and longer.startswith(shorter)
+
+
 def _retrieve_case_from_demo_base(
     query: str,
     *,

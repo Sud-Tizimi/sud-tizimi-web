@@ -44,7 +44,7 @@ from app.services.ai_law.providers import (
     ProviderResponseError,
     build_ai_provider,
 )
-from app.services.ai_law.rag import retrieve_case_sources
+from app.services.ai_law.rag import link_sources_to_facts, retrieve_case_sources
 
 
 _log = logging.getLogger(__name__)
@@ -109,7 +109,7 @@ async def analyze_case_documents(
         raise ProviderResponseError("case_synthesis_schema_error") from exc
     _validate_synthesis_document_references(synthesis, prepared)
 
-    matched_sources = retrieve_case_sources(synthesis)
+    matched_sources = link_sources_to_facts(retrieve_case_sources(synthesis), synthesis)
     legal_context = [
         _legal_context_source(index, source)
         for index, source in enumerate(matched_sources)

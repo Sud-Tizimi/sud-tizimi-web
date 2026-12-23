@@ -40,7 +40,9 @@ async def list_activity(
         select(ActivityEvent, User.full_name, User.role)
         .join(User, User.id == ActivityEvent.actor_id)
         .where(ActivityEvent.case_id == caseId)
-        .order_by(ActivityEvent.at.desc(), ActivityEvent.id.desc())
+        # ``at`` has whole seconds; within one second the enum order (requested
+        # before completed, submitted before approved) gives the real sequence.
+        .order_by(ActivityEvent.at.desc(), ActivityEvent.type.desc(), ActivityEvent.id.desc())
     )
     return ActivityListResponse(
         events=[

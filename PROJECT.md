@@ -11,7 +11,7 @@
 
 - **Что это:** веб-платформа для судов Узбекистана, которая помогает судьям и секретарям (ассистентам) вести судебные дела — от регистрации дела и загрузки документов до AI-анализа правовых рисков и расшифровки аудио заседаний в реальном времени.
 - **Кто пользователи:** `judge` (судья) и `assistant` (kotib / помощник судьи). Роль — это единственное разграничение прав.
-- **Из чего собрано:** React 18 + TypeScript + Vite + Tailwind 3 на фронте, FastAPI 0.115 + SQLAlchemy 2 (async) + MySQL на бэке, Alembic для миграций, Pydantic v2 для схем, JWT (HS256) для аутентификации.
+- **Из чего собрано:** React 18 + TypeScript + Vite + обычный CSS с токенами на фронте, FastAPI 0.115 + SQLAlchemy 2 (async) + MySQL на бэке, Alembic для миграций, Pydantic v2 для схем, JWT (HS256) для аутентификации.
 - **Главные модули:** Auth (JWT), Cases (workflow), Documents (upload + классификация), SudAI-Law-UZ (правовой AI-анализ), Sessions (real-time STT), OCR (Paddle/Tesseract/Gemini), ASR (cloud/local/browsre).
 - **Демо-аккаунты:** все с паролем `password123` — `karimov@sud.uz` (judge), `tursunov@sud.uz` (assistant) и ещё 4 (см. §17).
 
@@ -80,13 +80,11 @@ Faysal AI закрывает четыре ключевые боли:
 | Bundler | Vite | 5.3.4 | Dev-сервер + билд |
 | Routing | react-router-dom | 6.26.0 | Browser router |
 | State (server) | @tanstack/react-query | 5.51.0 | Cache + invalidation |
-| State (client) | zustand | 4.5.4 | Auth store, session store |
-| Styling | Tailwind CSS | 3.4.6 | Утилитарные классы |
+| State (client) | zustand | 4.5.4 | Токен и пользователь |
+| Styling | обычный CSS | | Токены в `src/styles/base.css`, без фреймворка |
 | Icons | lucide-react | 0.428.0 | Иконки |
-| i18n | i18next + react-i18next | 23.11.5 / 14.1.2 | Переводы |
-| Dates | date-fns | 3.6.0 | Форматирование |
-| Fonts | @fontsource/inter, @fontsource/jetbrains-mono | latest | Self-hosted шрифты |
-| Utils | clsx, tailwind-merge | latest | Условные классы |
+| i18n | i18next + react-i18next | 23.11.5 / 14.1.2 | uz (по умолчанию), ru, en |
+| Fonts | @fontsource-variable/geologica, commissioner | 5.3 | Self-hosted, с кириллицей |
 
 ### 2.3. Infrastructure
 
@@ -218,68 +216,27 @@ faysal-ai/
 │           └── notifications_service.py
 │
 ├── frontend/                    # React 18 + TypeScript + Vite
-│   ├── .env.example, .env.development
-│   ├── .gitignore               # node_modules/, dist/, .env
-│   ├── index.html               # Entry HTML (Vite)
-│   ├── vite.config.ts           # Alias @/ → src/, proxy /api + /ws → :8000
-│   ├── tailwind.config.ts       # Кастомная дизайн-система "Justice Infrastructure"
-│   ├── postcss.config.js
-│   ├── tsconfig.json, tsconfig.app.json, tsconfig.node.json
-│   ├── package.json             # Зависимости + scripts (dev/build/preview/lint)
-│   ├── docs/                    # (документация для фронта, если есть)
-│   ├── dist/                    # build output (в .gitignore)
-│   ├── node_modules/            # (в .gitignore)
+│   ├── index.html, vite.config.ts   # Alias @/ → src/, proxy /api → :8000
+│   ├── tsconfig*.json, package.json
 │   └── src/
-│       ├── main.tsx, vite-env.d.ts
-│       ├── types/
-│       │   └── domain.ts        # ВСЕ доменные типы (mirror Pydantic schemas)
-│       ├── app/
-│       │   ├── App.tsx          # Корневой компонент (QueryClientProvider + Router)
-│       │   └── router.tsx       # createBrowserRouter: public /auth, защищённые /routes
-│       ├── styles/globals.css   # Tailwind layers + дизайн-токены
-│       ├── components/
-│       │   ├── ui/              # Card, Button, Badge, StatCard, EmptyState, IconButton
-│       │   ├── layout/          # AppShell, AuthShell, TopBar, Sidebar,
-│       │   │                    # PageHeader, RequireAuth, NotificationsBell, UserMenu
-│       │   └── case-mgmt/       # CaseDocumentList, DocumentPreview, CaseActionModal,
-│       │                        # CaseRightPanel, CaseAIAnalysisPanel
-│       ├── stores/
-│       │   ├── authStore.ts     # Zustand: token + user, persist в localStorage,
-│       │   │                    #            bootstrap() → /api/auth/me
-│       │   └── sessionStore.ts  # Live-session state: speakers, partials, finals,
-│       │                        #                    audioLevel, lifecycle
-│       ├── hooks/
-│       │   ├── useAuth.ts       # Обёртка над authStore (role, user, isAuthenticated)
-│       │   └── queries.ts       # TanStack Query: все use* с qk-фабриками
-│       ├── lib/
-│       │   ├── api.ts           # Тонкая обёртка над fetch: Bearer, 401 → /login,
-│       │   │                    #                  ApiError с parsed detail
-│       │   ├── queryClient.ts   # TanStack Query client с дефолтами
-│       │   ├── i18n.ts          # i18next init (en — основной; русские/узбекские ключи заготовлены)
-│       │   ├── featureFlags.ts  # ENABLED_FEATURES — единственный рубильник модулей
-│       │   ├── cn.ts            # clsx + tailwind-merge хелпер
-│       │   ├── format.ts        # formatDuration, форматирование байтов/дат
-│       │   ├── mockStt.ts       # CP1: in-browser mock STT (12-utterance Russian script)
-│       │   ├── wsStt.ts         # CP1 legacy: WebSocket STT клиент (зеркало backend protocol)
-│       │   ├── browserSpeechStt.ts  # CP1: Web Speech API (ru-RU / uz-UZ / en-US)
-│       │   ├── cloudAsr.ts      # Phase ASR: recorder + final cloud ASR pass
-│       │   ├── speakerStyles.ts # Цветовая палитра для спикеров (6 цветов)
-│       │   ├── caseStyles.ts    # CASE_STATUS_BADGE и пр.
-│       │   └── mock-data.ts     # MOCK_RECENT_SESSIONS, SYSTEM_STATUS для dashboard
-│       └── pages/
-│           ├── Dashboard.tsx         # /dashboard — system status, live session card, quick actions
-│           ├── Cases.tsx             # /cases — список дел (фильтр по статусу, role-based CTA)
-│           ├── CaseCreate.tsx        # /cases/new — форма создания (только для assistant)
-│           ├── CaseDetail.tsx        # /cases/:id — табы: документы, активность, AI-анализ,
-│           │                         #           workflow-кнопки (submit/approve/return)
-│           ├── CaseEdit.tsx          # /cases/:id/edit — редактирование (только для assistant)
-│           ├── Sessions.tsx          # /sessions — три режима: upload / live / local ASR
-│           ├── Upload.tsx            # /upload — drag-and-drop, optional case picker
-│           ├── Documents.tsx         # /documents — таблица всех документов с фильтрами
-│           ├── OcrProcessing.tsx     # /ocr — загрузка фото/PDF, запуск OCR-движка
-│           ├── Login.tsx             # /login — email + password (form-encoded для OAuth2)
-│           ├── Register.tsx          # /register — email + password + full_name + role + court
-│           └── ComingSoon.tsx        # Заглушка CP2 страниц
+│       ├── main.tsx, router.tsx
+│       ├── api/                 # client (fetch + Bearer), queries (TanStack Query), types
+│       ├── auth/                # вход, регистрация, session (zustand + localStorage)
+│       ├── shell/               # каркас: Rail (меню и очередь дел), Account, Notices, Crash
+│       ├── cases/
+│       │   ├── Home.tsx         # /cases — следующий шаг и список дел
+│       │   ├── CaseForm.tsx     # создание и правка дела
+│       │   ├── CasePage.tsx     # /cases/:id — шапка, вкладки, документ рядом
+│       │   ├── Conclusion.tsx   # вывод AI: суть, доказательства, нормы, чего не хватает
+│       │   ├── Chain.tsx        # цепочка документ → факт → норма → вывод
+│       │   ├── reasoning.ts     # из ответа API собирает узлы и связи цепочки
+│       │   └── Actions, Files, History
+│       ├── documents/           # все документы, DocPane (просмотр), ReadScan (текст со скана)
+│       ├── hearings/            # запись заседания, расшифровка, сохранение в дело
+│       ├── ui/index.tsx         # кнопки, поля, диалог, меню, вкладки, тосты
+│       ├── lib/                 # rules (кто что может), text (подсветка), errors
+│       ├── i18n/                # uz.ts, ru.ts, en.ts
+│       └── styles/              # base (токены), shell, screens, case
 │
 ├── presentation/                # Лендинг-презентация (HTML)
 │   └── index.html               # 1398 строк, slide-deck на узбекском для хакатона
@@ -300,7 +257,7 @@ faysal-ai/
 
 3. **Phase B/D/27 + ASR.** Параллельные сервисы для загрузки/классификации документов, OCR-движок с 4 бэкендами, SudAI-Law-UZ pipeline (анонимизация → классификация → извлечение → RAG → объяснение → рекомендация), облачный ASR (3 провайдера).
 
-**Frontend** — SPA на React 18. Загрузка auth из localStorage при bootstrap, защита роутов через `RequireAuth`. TanStack Query для всех серверных данных (с `qk`-фабриками для invalidation). Zustand для auth- и live-session-store. Feature flags (`featureFlags.ts`) — единственный рубильник модулей.
+**Frontend** — SPA на React 18. Токен читается из localStorage при старте, защищённые маршруты лежат под `Shell`. Серверные данные идут через TanStack Query, в zustand только сессия. Состояние экрана (вкладка, открытый документ, выбранный факт) хранится в адресе.
 
 **Связь** — Vite dev-server проксирует `/api/*` и `/ws/*` на `localhost:8000`, поэтому в dev `.env.development` может быть пустым.
 
@@ -446,7 +403,7 @@ In-app уведомления. `kind` ∈ {`case_submitted_to_judge`, `case_retu
 - `password ≥ 8 символов` (валидация в Pydantic).
 - Bcrypt-хеш с дефолтным cost 12.
 - Возвращает `MeResponse{user: UserPublic}` (201).
-- Роль `judge` закрыта (403 `judge_registration_closed`), пока не включены `ALLOW_JUDGE_REGISTRATION=true` на бэке и `judgeRegistration` в `featureFlags.ts`.
+- Роль `judge` закрыта (403 `judge_registration_closed`), пока на бэке не включён `ALLOW_JUDGE_REGISTRATION=true`. Форма на фронтенде создаёт только помощников.
 
 ### 8.2. Логин
 `POST /api/auth/login` — OAuth2 form-encoded (`username=email&password=...`).
@@ -464,11 +421,10 @@ In-app уведомления. `kind` ∈ {`case_submitted_to_judge`, `case_retu
 - 401 на любой сбой.
 
 ### 8.5. Frontend
-- `authStore.ts` (Zustand): хранит `token` и `user`.
-- `localStorage["sud-token"]` для персистентности.
-- `bootstrap()` при старте: если токен есть → `/api/auth/me` для ре-валидации.
-- `api.ts` обёртка: на любой 401 → `clear()` + redirect на `/login`.
-- `RequireAuth` рендерит `<AppShell>` только после `authStore.bootstrapped`.
+- `auth/session.ts` (zustand): `token` и `user`, токен лежит в `localStorage`.
+- При старте токен проверяется через `/api/auth/me`.
+- `api/client.ts`: любой 401 завершает сессию и ведёт на `/login`.
+- При выходе кэш запросов очищается, чтобы следующий пользователь не увидел чужие дела.
 
 ---
 
@@ -542,21 +498,17 @@ async def stop(session_id) -> None
 
 Выбор через env `STT_PROVIDER=mock|openrouter|future_local`.
 
-### 9.4. Frontend STT (3 стратегии, см. `featureFlags.ts`)
+### 9.4. Frontend
 
-1. **`useBrowserSpeechStt`** (default ON) — Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`), язык берётся из UI (`ru-RU` / `uz-UZ` / `en-US`). Один спикер `speaker-1`. Auto-restart на `onend`.
-2. **`useCloudAsrFinalPass`** (ON) — записывает микрофон через `MediaRecorder` в WebM, после `Stop` отправляет на `/api/asr/transcribe` (см. §11).
-3. **`useWsSttStream`** (OFF, legacy CP1) — зеркало backend WS-протокола, для переключения в реальный backend.
+Страница `/hearings` работает через `/api/asr/transcribe` (§11). WebSocket-протокол CP1 (§9.2) остался на бэкенде, фронтенд его не использует.
 
-### 9.5. Live transcription flow (Sessions page, mode = "live")
+1. `hearings/recorder.ts` пишет микрофон и каждые 30 секунд отдаёт отдельный аудиофайл.
+2. Каждый кусок уходит на распознавание, реплики дописываются со сдвигом времени.
+3. После остановки текст можно править, переименовать говорящих, скачать в Word или сохранить в дело.
+4. Готовый аудиофайл можно загрузить вместо записи.
+5. Пока текст не сохранён, страница предупреждает об уходе.
 
-1. User нажимает `Record` → стартует MediaRecorder + Web Speech API.
-2. По мере распознавания `store.upsertPartial(speaker, text, atMs)` → в `sessionStore`.
-3. Каждый ~450ms браузер отдаёт `interim`, на `final` — `commitFinalFor(speaker)`.
-4. На `Stop`:
-   - Останавливается recognition + recorder.
-   - Собранный WebM-блоб отправляется в `/api/asr/transcribe` (provider из `VITE_ASR_PROVIDER`).
-   - Финальный результат (с диаризацией) рендерится в редактируемой таблице.
+Если собственный ASR-сервер не отвечает, по умолчанию выбирается облачный сервис.
 
 ---
 
@@ -609,7 +561,7 @@ async def stop(session_id) -> None
 | `openrouter` | OpenRouter chat completion (model `google/gemini-2.5-flash`) | Альтернатива |
 | `aistudio` | Google AI Studio (`gemini-2.5-pro`) | Премиум-качество |
 
-Frontend выбирает через `VITE_ASR_PROVIDER=local` (по умолчанию).
+Сервис выбирается на странице `/hearings`: по умолчанию `local`, а если он не отвечает, `openrouter`.
 
 ### 11.3. Единый формат ответа
 
@@ -749,11 +701,10 @@ load (PDF/DOCX/Image → text)  →
 
 ### 13.6. UI
 
-- В `CaseRightPanel` — секция «AI legal analysis» с confidence, matched sources, рекомендацией.
-- Кнопка `Analyze` на каждом `DocumentPreview` — для одиночного анализа.
-- Кнопка `AI Analyze all` в `CaseDetail` PageHeader — для всего дела.
-
-Включается флагом `aiAnalysis=true` в `featureFlags.ts`.
+- Вкладка «Вывод» (`cases/Conclusion.tsx`): суть спора, доказательства с источником, нормы, чего не хватает.
+- Вкладка «Цепочка» (`cases/Chain.tsx`): документ → факт → норма → вывод. Клик по факту открывает документ с подсвеченным предложением.
+- Связь факта с нормой приходит с бэкенда: `matchedSources[].factIds`. Каждый факт получает одну ближайшую норму (`rag.link_sources_to_facts`).
+- Анализ одного документа: режим «Анализ AI» в просмотре документа.
 
 ---
 
@@ -797,115 +748,33 @@ alembic history             # история
 
 ---
 
-## 15. Frontend — маршруты и feature flags
+## 15. Frontend
 
-### 15.1. Маршруты (`src/app/router.tsx`)
+### 15.1. Маршруты (`src/router.tsx`)
 
-**Публичные** (под `AuthShell`, без auth):
+| Путь | Экран |
+|---|---|
+| `/login`, `/register` | Вход и регистрация помощника |
+| `/cases` | Главная: следующий шаг и список дел |
+| `/cases/new`, `/cases/:id/edit` | Форма дела |
+| `/cases/:id` | Дело. Параметры: `tab`, `doc`, `fact` |
+| `/hearings` | Запись и расшифровка заседания |
+| `/documents` | Все документы |
+| `/documents/scan` | Текст со скана без сохранения файла |
 
-- `/login` → `Login`
-- `/register` → `Register`
+### 15.2. Правила интерфейса
 
-**Защищённые** (под `RequireAuth` + `AppShell`):
+- На экране не больше двух колонок текста. Когда открыт документ или цепочка, список дел сворачивается до 80px.
+- Следующее действие по делу всегда в шапке, шапка закреплена.
+- Цвет несёт смысл: лазурит — навигация, бирюза — всё, что сказал AI, золото — решение судьи.
+- Градиент `--sky` только в шапках. У утверждённого дела он теплеет (`--sky-approved`).
+- Кнопки показываются по `lib/rules.ts`. Последнее слово за сервером, правила там те же, что в `case_service.py`.
+- Цвета, шрифты и кривые анимаций объявлены в `:root` в `styles/base.css`. Литералов ниже быть не должно.
+- `prefers-reduced-motion` учитывается в `base.css`.
 
-- `/` → redirect на `/dashboard`
-- `/dashboard` → `Dashboard` (всегда)
-- `/sessions` → `Sessions` (если `sessions`)
-- `/cases` → `Cases` (если `cases`)
-- `/cases/new` → `CaseCreate` (если `caseCreate`)
-- `/cases/:id` → `CaseDetail` (если `caseDetails`)
-- `/cases/:id/edit` → `CaseEdit` (если `caseDetails`)
-- `/upload` → `Upload` (если `upload`)
-- `/documents` → `Documents` (если `documentsLibrary`)
-- `/ocr` → `OcrProcessing` (если `ocrProcessing`)
-- `*` → redirect на `/dashboard`
+### 15.3. i18n
 
-**Скрыты для CP1** (закомментированы в роутере, см. флаги `aiSummary`, `notifications`, `settings`, `mobileShell`):
-
-- `/ai` → `AiSummaryCenter`
-- `/notifications` → `NotificationsCenter`
-- `/settings` → `PlatformSettings`
-- `/mobile/*` → отдельный `MobileShell`
-
-### 15.2. Feature flags (`src/lib/featureFlags.ts`)
-
-Единственный рубильник для включения/выключения фич. Текущее состояние (CP1 + Phase B + 27 + D):
-
-```ts
-{
-  // CP1 — MVP (видимы)
-  dashboard: true,
-  sessions: true,
-  cases: true,
-
-  // Case Management & Document Review
-  caseDetails: true, caseCreate: true,
-  documentUpload: true, caseWorkflow: true,
-
-  // CP1 — Real-time backend wiring
-  useBrowserSpeechStt: true,
-  useBackendStt: false,           // legacy, оставлен для переключения
-  useCloudAsrFinalPass: true,
-
-  // Phase B — standalone
-  upload: true, documentsLibrary: true, ocrProcessing: true,
-
-  // Phase 27 — SudAI
-  aiAnalysis: true,
-
-  // CP2 — СКРЫТЫ (не включать до Checkpoint 2)
-  documents: false,
-  aiSummary: false,
-  notifications: false,
-  settings: false,
-  mobileShell: false,
-}
-```
-
-`Sidebar` фильтрует пункты навигации по этим флагам.
-
-### 15.3. UI компоненты
-
-`components/ui/`:
-- `Button` (variants: primary, secondary, ghost, danger; sizes: sm/md/lg; leftIcon/rightIcon)
-- `Card` / `CardHeader` / `CardTitle` / `CardDescription`
-- `Badge` (variants: default/success/warning/error/info; опционально dot)
-- `StatCard`, `EmptyState`, `IconButton`
-
-`components/layout/`:
-- `AppShell` — `TopBar` + `Sidebar` + `<Outlet>`
-- `AuthShell` — карточка по центру
-- `TopBar` — логотип + поиск (резерв) + `NotificationsBell` + `UserMenu`
-- `Sidebar` — навигация (фильтруется по флагам), `UserMenu` в футере
-- `PageHeader` — title + subtitle + actions (стандартизированный заголовок страницы)
-- `RequireAuth` — редирект на `/login?next=…` если не авторизован
-
-Дизайн-система «Justice Infrastructure» в `tailwind.config.ts`:
-- Brand: primary (indigo), navy (dark blue), emerald (success)
-- Surfaces: surface / ink / outline палитра
-- 4px baseline grid
-- Кастомная типографика (Inter + JetBrains Mono)
-- Анимации `pulse-live`, `pulse-dot`
-
-### 15.4. State
-
-**TanStack Query** (`hooks/queries.ts`) — все серверные данные. Key factories (`qk.me()`, `qk.cases()`, `qk.caseDocuments(id)`, `qk.caseAnalysis(id)` и т.д.) централизуют invalidation. `api()` бросает `ApiError` с `detail`; mutations invalidate соответствующие ключи на success.
-
-**Zustand stores**:
-- `authStore` — token + user, persist в localStorage.
-- `sessionStore` — live-session state: speakers, partials[], finals[], audioLevel, lifecycle (`idle`/`starting`/`live`/`paused`/`completed`).
-
-### 15.5. i18n
-
-`src/lib/i18n.ts` — единственный файл, English-only сейчас (1814 строк). Содержит namespaces:
-- `app`, `nav`, `auth`, `dashboard`
-- `caseMgmt.*` (все кнопки/лейблы case-management)
-- `caseStatus.*`, `documentCategory.*`, `documentType.*`
-- `activity.*`, `notification.*`
-- `aiAnalysis.*` (SudAI)
-- `upload.*`, `documents.*`, `ocr.*`, `sessions.*`
-
-`backend` шлёт `message_key` (например `activity.case_submitted`) — фронт резолвит через i18n. `meta` (JSON) — для интерполяции.
+Словари `i18n/uz.ts`, `ru.ts`, `en.ts` с одинаковыми ключами, запасной язык uz. Бэкенд шлёт `message_key` (например `activity.case_submitted`), фронтенд переводит его, `meta` идёт в подстановки.
 
 ---
 
@@ -977,11 +846,9 @@ alembic history             # история
 
 ```bash
 VITE_API_URL=                # пусто → Vite proxy /api → :8000
-VITE_WS_URL=                 # пусто → Vite proxy /ws  → :8000
-VITE_ASR_PROVIDER=local      # local | openrouter | aistudio
 ```
 
-В production устанавливать в `VITE_API_URL=https://…` и `VITE_WS_URL=wss://…`.
+В production укажите `VITE_API_URL=https://…`.
 
 ---
 
@@ -1081,7 +948,7 @@ npm run build               # → dist/
 npm run preview             # локальный preview
 ```
 
-`dist/` деплоится на любой static-host (nginx, CDN). Не забудьте прописать `VITE_API_URL` и `VITE_WS_URL` при сборке и настроить reverse-proxy для `/api` и `/ws`.
+`dist/` деплоится на любой static-host (nginx, CDN). При сборке укажите `VITE_API_URL` или настройте reverse-proxy для `/api`. Все пути без файла должны отдавать `index.html`.
 
 ### 18.5. Smoke test после старта
 
@@ -1098,8 +965,8 @@ curl -X POST http://127.0.0.1:8000/api/auth/login \
 TOKEN="..."
 curl http://127.0.0.1:8000/api/cases -H "Authorization: Bearer $TOKEN"
 
-# Open Sessions page in browser, login as karimov@sud.uz / password123
-# Click "Start session" → see live transcription (mock provider by default)
+# В браузере: http://localhost:5173, tursunov@sud.uz / password123
+# Новое дело → загрузить файлы → «Tahlil qilish» → «Dalillar zanjiri»
 ```
 
 ---
@@ -1145,6 +1012,7 @@ curl http://127.0.0.1:8000/api/cases -H "Authorization: Bearer $TOKEN"
 | GET | `` | `scope=mine\|all`, опц. `case_id` |
 | GET | `/{id}` | Получить |
 | GET | `/{id}/download` | Скачать (404 для seeded) |
+| GET | `/{id}/text` | `{text, method}`: текст любого типа файла, сканы через OCR; повреждённый файл → 422 `file_unreadable` |
 | DELETE | `/{id}` | Удалить |
 | POST | `/{id}/attach` | `{case_id}` — прикрепить к делу |
 | POST | `/{id}/detach` | Открепить |
@@ -1205,9 +1073,9 @@ curl http://127.0.0.1:8000/api/cases -H "Authorization: Bearer $TOKEN"
 |---|---|
 | `OPENROUTER_API_KEY` пуст | `final.text` = raw ASR text, `postProcessed: false` |
 | OpenRouter 4xx/5xx/timeout | То же + warning в логе |
-| Backend down | Frontend WS auto-reconnects каждые 1.5s |
+| Backend down | Экран показывает ошибку и кнопку повтора |
 | Invalid WS JSON | Сервер шлёт `error: invalid_json`, соединение остаётся |
-| Idle > 45s | Сервер закрывает с 4000; клиент auto-reconnects |
+| Idle > 45s | Сервер закрывает WS с кодом 4000 |
 | OCR без бэкенда | Stub-ответ (пустой текст) + warning в логе |
 | SudAI без `LEXUZ_DB_PATH` | Используется `LEGAL_KNOWLEDGE_BASE` (6 статей) |
 | Frontend обращается к несуществующему делу | 404 `case_not_found` (не 403) |
@@ -1220,13 +1088,12 @@ curl http://127.0.0.1:8000/api/cases -H "Authorization: Bearer $TOKEN"
 |---|---|---|
 | **CP1 (MVP)** | ✅ Shipped | Real-time STT sessions + Dashboard + auth + cases list |
 | **Phase A** | ✅ Shipped | MySQL + JWT + users + cases + documents + activity + notifications |
-| **Phase B** | ✅ Shipped | /upload, /documents, scope isolation, attach/detach |
-| **Phase 27 (SudAI)** | ✅ Shipped | ai_law pipeline + 2 endpoints + UI в CaseRightPanel |
-| **Phase D (OCR)** | ✅ Shipped | 4 бэкенда + парсеры + /ocr page |
-| **Phase ASR** | ✅ Shipped | 3 провайдера (local/openrouter/aistudio) + cloudAsr на фронте |
-| **CP2** | 🚧 Hidden за флагами | Local STT (Whisper+pyannote), AI Summary Center, Notifications Center, Platform Settings, Mobile Shell |
-
-Все CP2-страницы физически присутствуют в коде (см. комментарии в `router.tsx`), но не подключены. Включается переключением флагов в `featureFlags.ts`.
+| **Phase B** | ✅ Shipped | /documents, scope isolation, attach/detach |
+| **Phase 27 (SudAI)** | ✅ Shipped | ai_law pipeline + 2 endpoints + вкладки «Вывод» и «Цепочка» |
+| **Phase D (OCR)** | ✅ Shipped | 4 бэкенда + парсеры + /documents/scan |
+| **Phase ASR** | ✅ Shipped | 3 провайдера (local/openrouter/aistudio) + /hearings |
+| **UI 1.0** | ✅ Shipped | Фронтенд написан заново: новый дизайн, цепочка доказательств, протокол заседания в дело |
+| **CP2** | 🚧 Не начато на фронте | Local STT (Whisper+pyannote), AI Summary Center, настройки платформы |
 
 ---
 
@@ -1238,26 +1105,25 @@ curl http://127.0.0.1:8000/api/cases -H "Authorization: Bearer $TOKEN"
 | Поменять workflow кейса | `backend/app/services/case_service.py` |
 | Добавить endpoint | `backend/app/api/<domain>.py` + подключить в `main.py` |
 | Добавить SudAI-категорию | `backend/app/core/enums.py` (`CaseLegalCategory`) |
-| Добавить тип документа | `backend/app/core/enums.py` (`DocumentType`) + translation в `i18n.ts` (`documentType`) |
-| Поменять текст e-mail/уведомления | `i18n.ts` (en namespace) — `backend` шлёт `message_key` |
-| Включить CP2-страницу | `frontend/src/lib/featureFlags.ts` (флаг → true) + `router.tsx` (раскомментировать) |
+| Добавить тип документа | `backend/app/core/enums.py` (`DocumentType`) + перевод в `src/i18n/*.ts` |
+| Поменять текст e-mail/уведомления | `src/i18n/*.ts`, `backend` шлёт `message_key` |
 | Изменить JWT TTL | `JWT_EXPIRE_MINUTES` в `backend/.env` |
 | Сменить STT-провайдер | `STT_PROVIDER=openrouter` + `OPENROUTER_API_KEY=…` в `backend/.env` |
 | Подключить lexuz.db | `LEXUZ_DB_PATH=/path/to/lexuz.db` в `backend/.env` |
 | Подключить Gemini OCR | `GEMINI_API_KEY=…` + (опц.) `OCR_PROVIDER=gemini` |
-| Поменять дизайн-токены | `frontend/tailwind.config.ts` (theme.extend) — НЕ ослаблять |
-| Добавить пункт меню | `frontend/src/components/layout/Sidebar.tsx` + `NAV_ITEMS` |
-| Добавить страницу | `frontend/src/pages/<Name>.tsx` + зарегистрировать в `router.tsx` |
+| Поменять цвета и шрифты | `:root` в `frontend/src/styles/base.css` |
+| Добавить пункт меню | `frontend/src/shell/Rail.tsx` |
+| Добавить страницу | файл рядом с похожим экраном + маршрут в `frontend/src/router.tsx` |
 
 ---
 
 ## 23. Известные ограничения / TODO
 
 1. **Phase B файлы**: seeded-документы имеют sentinel `storage_path = "seed/{id}.{ftype}"` — реальных файлов на диске нет, скачивание вернёт 404. Реальный upload пишет в `STORAGE_ROOT/uploads/{uuid}.{ext}`.
-2. **Mobile shell** — отдельный router, скрыт за `mobileShell: false`. Кода пока нет, только заготовки в комментариях.
-3. **`useBackendStt: false`** — CP1 legacy WS-клиент оставлен для переключения, но не используется. В проде — `useBrowserSpeechStt` + `useCloudAsrFinalPass`.
+2. **WebSocket CP1** — серверная часть на месте, фронтенд работает через `/api/asr/transcribe`.
+3. **База норм** — без `lexuz.db` используется 6 статей из `LEGAL_KNOWLEDGE_BASE`, их должен проверить юрист.
 4. **CP2 stubs** (`app/cp2_stubs/*`) — не импортируются, лежат как reference.
-5. **i18n** — en / uz / ru, всё в `src/lib/i18n.ts`.
+5. **Локальный OCR** — для узбекского и русского нужны языки Tesseract (`brew install tesseract-lang`).
 6. **PaddleOCR** — не установлен по умолчанию (см. `requirements.txt` комментарий). Если нужен — `pip install paddlepaddle paddleocr` отдельно.
 7. **Tests** — `python -m unittest discover -s tests -t .` из `backend/`. Тесты с MySQL включаются через `FAYSAL_RUN_DB_INTEGRATION=1`.
 

@@ -42,7 +42,7 @@ from ..db.models.case import Case
 from ..db.models.document import Document
 from ..db.models.user import User
 from . import activity_service, case_service, classification_service
-from .ai_law.document_loader import extract_text_from_file
+from .ai_law.document_loader import DocumentExtractionError, extract_text_for_analysis
 
 
 # ---------------------------------------------------------------------------
@@ -338,22 +338,25 @@ async def get_document_for_download(
     return doc, path
 
 
-async def get_docx_text(
+async def get_document_text(
     session: AsyncSession, *, actor: User, document_id: str
-) -> str:
-    """Extract the text of a DOCX document after a permission check."""
+) -> tuple[str, str]:
+    """Return ``(text, method)`` after a permission check.
+
+    ``method`` is ``text`` or ``ocr``. A readable file without any text yields
+    an empty string; a damaged one is a 422.
+    """
     doc, path = await get_document_for_download(
         session, actor=actor, document_id=document_id
     )
-    if doc.file_type != DocumentFileType.DOCX:
-        raise HTTPException(status_code=415, detail="text_preview_docx_only")
     try:
-        text, _, _ = await asyncio.to_thread(
-            lambda: extract_text_from_file(path.read_bytes(), doc.file_name)
-        )
+        content = await asyncio.to_thread(path.read_bytes)
+        extracted = await extract_text_for_analysis(content, path, doc.file_name)
+    except DocumentExtractionError:
+        return "", "text"
     except Exception as exc:  # noqa: BLE001 — damaged or mislabelled file
         raise HTTPException(status_code=422, detail="file_unreadable") from exc
-    return text
+    return extracted.text, extracted.extraction_method
 
 
 async def delete_document(

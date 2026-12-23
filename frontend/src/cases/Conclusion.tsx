@@ -1,0 +1,138 @@
+import { useEffect, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { CircleAlert, FileText, FolderOpen, Image, RefreshCw, ScanSearch, Waypoints } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type { Case, Doc } from '@/api/types';
+import { clock } from '@/lib/text';
+import { Bones, Button, Empty } from '@/ui';
+import { UploadZone } from './Files';
+import type { Reasoning } from './reasoning';
+
+interface Props {
+  item: Case;
+  docs?: Doc[];
+  loading: boolean;
+  failure: string | null;
+  reasoning: Reasoning | null;
+  analyzing: boolean;
+  reveal: boolean;
+  factId: string | null;
+  canUpload: boolean;
+  onRun: () => void;
+  onFact: (id: string) => void;
+  onChain: () => void;
+}
+
+export function Conclusion({ item, docs, loading, failure, reasoning, analyzing, reveal, factId, canUpload, onRun, onFact, onChain }: Props) {
+  const { t } = useTranslation();
+  if (!docs || loading) return <Bones />;
+  if (analyzing) return <Reading docs={docs} />;
+  if (!docs.length) {
+    return canUpload ? (
+      <div className="start">
+        <h2>{t('ai.noDocs')}</h2>
+        <p>{t('ai.noDocsHint')}</p>
+        <UploadZone caseId={item.id} />
+      </div>
+    ) : (
+      <Empty icon={FolderOpen} title={t('files.empty')} />
+    );
+  }
+  if (!reasoning) {
+    return (
+      <Empty icon={ScanSearch} title={t(failure ? 'ai.failed' : 'ai.ready', { count: docs.length })} text={t(failure ? `ai.failure.${FAILURES.includes(failure) ? failure : 'analysis_failed'}` : 'ai.readyHint')}>
+        <Button kind="main" icon={failure ? RefreshCw : ScanSearch} onClick={onRun}>{t(failure ? 'common.retry' : 'ai.run')}</Button>
+      </Empty>
+    );
+  }
+
+  const { verdict, confidence, domain, amounts, facts, sources, gaps, advice, unread, outdated } = reasoning;
+  return (
+    <div className={`conclusion ${reveal ? 'reveal' : ''}`}>
+      {(outdated || unread > 0) && (
+        <div className="note" style={{ marginTop: 20 }}>
+          <CircleAlert size={18} />
+          <span>{outdated ? t('ai.outdated') : t('ai.unread', { count: unread })}</span>
+          <Button small onClick={onRun}>{t('ai.rerun')}</Button>
+        </div>
+      )}
+      <section className="verdict">
+        <h2>{verdict}</h2>
+        <dl>
+          {domain && domain !== 'unknown' && <div><dt>{t('ai.kind')}</dt><dd>{t(`domain.${domain}`)}</dd></div>}
+          {amounts.map((a) => <div key={a.amount + a.type}><dt>{t(`amount.${a.type}`)}</dt><dd className="num">{a.amount}</dd></div>)}
+          <div><dt>{t('ai.confidence')}</dt><dd className="num">{confidence}%</dd></div>
+        </dl>
+        <div className="row">
+          {facts.length > 0 && <Button icon={Waypoints} onClick={onChain}>{t('ai.showChain')}</Button>}
+          <Button kind="quiet" icon={RefreshCw} onClick={onRun}>{t('ai.rerun')}</Button>
+        </div>
+      </section>
+
+      {facts.length > 0 && (
+        <section>
+          <h3>{t('ai.evidence')}</h3>
+          <ul className="facts">
+            {facts.map((fact, i) => (
+              <li key={fact.id} style={{ '--i': i } as CSSProperties}>
+                <button type="button" aria-current={fact.id === factId || undefined} disabled={!fact.doc} onClick={() => onFact(fact.id)}>
+                  {fact.doc && isScan(fact.doc) ? <Image size={20} /> : <FileText size={20} />}
+                  <b>{fact.text}</b>
+                  <small className="cut">{[fact.doc?.fileName, fact.source?.article].filter(Boolean).join(', ')}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {gaps.length > 0 && (
+        <section>
+          <h3>{t('ai.gaps')}</h3>
+          <ul className="gaps">{gaps.map((gap) => <li key={gap} className="note"><CircleAlert size={18} />{gap}</li>)}</ul>
+        </section>
+      )}
+      <section>
+        <h3>{t('ai.laws')}</h3>
+        {sources.length === 0 && <p className="note"><CircleAlert size={18} />{t('ai.noLaws')}</p>}
+        <ul className="laws">
+          {sources.map((s) => (
+            <li key={`${s.law}${s.article}`}>
+              <b>{s.article}. {s.title}</b>
+              <p>{s.excerpt}</p>
+              <small>{s.law}{s.sourceUrl && <> <a href={s.sourceUrl} target="_blank" rel="noreferrer">{t('ai.openLaw')}</a></>}</small>
+            </li>
+          ))}
+        </ul>
+      </section>
+      {advice && <p className="fine">{advice}</p>}
+    </div>
+  );
+}
+
+const FAILURES = ['document_text_is_empty', 'ocr_text_is_empty', 'all_documents_failed'];
+export const isScan = (doc: Doc) => doc.fileType === 'jpg' || doc.fileType === 'png';
+
+/** The server answers once, at the end, so this shows real files and real time and no invented percent. */
+export function Reading({ docs }: { docs: Doc[] }) {
+  const { t } = useTranslation();
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = setInterval(() => setSeconds((Date.now() - started) / 1000), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="reading-now" role="status">
+      <h2>{t('ai.reading')}</h2>
+      <p>{t('ai.readingHint')} <span className="num">{clock(seconds)}</span></p>
+      <ul>
+        {docs.map((d, i) => (
+          <li key={d.id} style={{ '--i': i } as CSSProperties}>
+            {isScan(d) ? <Image size={20} /> : <FileText size={20} />}
+            <span className="cut">{d.fileName}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

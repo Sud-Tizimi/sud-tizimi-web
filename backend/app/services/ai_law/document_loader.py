@@ -126,7 +126,9 @@ def _extract_pdf_text(content: bytes) -> Tuple[str, bool, int]:
     for page in reader.pages:
         pages.append(page.extract_text() or "")
 
-    text = "\n".join(pages).strip()
+    # Many fonts store a visible hyphen as a soft one ("2025-yil") and spaces as
+    # non-breaking ones; the first then vanishes and the second glues lines together.
+    text = "\n".join(pages).replace("\u00ad", "-").replace("\u00a0", " ").strip()
     return text, not bool(text), max(len(reader.pages), 1)
 
 

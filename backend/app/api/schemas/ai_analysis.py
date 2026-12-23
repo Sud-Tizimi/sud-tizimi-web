@@ -106,6 +106,8 @@ class AIMatchedSource(AIWireModel):
     source_id: Optional[str] = None
     source_url: Optional[str] = None
     category_path: Optional[str] = None
+    # Case-level runs only: facts whose wording this source was matched on.
+    fact_ids: List[str] = Field(default_factory=list)
 
 
 class AIRecommendation(AIWireModel):

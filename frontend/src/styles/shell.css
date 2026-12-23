@@ -1,0 +1,85 @@
+/* --- Frame: the rail keeps the queue at hand, the page takes the rest ------ */
+.app { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); min-height: 100dvh; }
+.app.narrow { --rail: 80px; }
+/* Above the page: the account and notification panels open out of it. */
+.rail { view-transition-name: rail; position: sticky; z-index: 250; top: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--lapis); color: var(--on-lapis); --focus: var(--ai-hot); --mark-in: var(--ai-line); }
+.rail-top { display: flex; align-items: center; gap: 10px; height: 68px; padding: 0 12px 0 20px; flex-shrink: 0; }
+.rail-top a { display: flex; align-items: center; gap: 11px; font: 600 18px/1 var(--head); letter-spacing: -0.01em; border-radius: 8px; }
+.rail-top .mark { width: 34px; }
+.rail .icon-btn { color: var(--on-lapis-2); }
+.rail-top .icon-btn { margin-left: auto; }
+.rail nav { padding: 0 12px; display: grid; gap: 2px; flex-shrink: 0; }
+.rail nav a { height: 42px; padding: 0 12px; border-radius: 11px; display: flex; align-items: center; gap: 12px; font-weight: 550; color: var(--on-lapis-2); transition: background-color 140ms, color 140ms; }
+.rail nav a.active { background: var(--lapis-deep); color: var(--on-lapis); }
+.queue { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; margin-top: 18px; border-top: 1px solid var(--hairline); scrollbar-width: thin; scrollbar-color: var(--lapis-2) transparent; }
+.queue h2 { font: 500 14px/1.4 var(--body); letter-spacing: 0; color: var(--on-lapis-2); padding: 18px 12px 6px; }
+.queue a { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 12px; transition: background-color 140ms; }
+.queue a > span:last-child { min-width: 0; }
+.queue b { display: block; font-weight: 600; line-height: 1.35; }
+.queue small { display: block; font-size: 14px; line-height: 1.35; color: var(--on-lapis-2); }
+.queue .av { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; display: grid; place-items: center; font: 600 13px/1 var(--head); background: var(--lapis-2); }
+.queue .under_review .av { background: var(--gold); color: var(--ink); }
+.queue .returned .av { background: var(--returned); color: var(--ink); }
+.queue a.active { background: var(--card); color: var(--ink); }
+.queue a.active small { color: var(--ink-2); }
+.queue a.active:not(.under_review, .returned) .av { color: var(--on-lapis); }
+.rail-foot { flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 10px 12px; border-top: 1px solid var(--hairline); }
+.me { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; padding: 6px 8px; border-radius: 11px; line-height: 1.3; transition: background-color 140ms; }
+.me .av { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; background: var(--ai-hot); color: var(--ink); font: 600 13px/1 var(--head); }
+.me b { display: block; font-weight: 600; font-size: 15px; }
+.me small { font-size: 14px; color: var(--on-lapis-2); }
+.bell i { position: absolute; right: 4px; top: 4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--gold); color: var(--ink); font: 600 12px/18px var(--body); text-align: center; }
+@media (hover: hover) {
+  .rail nav a:not(.active):hover, .queue a:not(.active):hover, .me:hover, .rail .icon-btn:hover { background: var(--lapis-2); color: var(--on-lapis); }
+}
+.narrow .rail :is(nav span, .rail-top a span, .queue h2, .queue a > span:last-child, .me > span:last-child) { display: none; }
+.narrow .rail-top { padding: 0 23px; }
+.narrow .rail-top .icon-btn { display: none; }
+.narrow .rail nav a { justify-content: center; padding: 0; }
+.narrow .queue a { justify-content: center; padding: 9px 0; }
+.narrow .queue { padding-top: 10px; }
+.narrow .rail-foot { flex-direction: column; }
+.narrow .me { padding: 6px; flex: none; }
+
+.pop.account, .pop.notices { position: fixed; left: 12px; bottom: 70px; width: 300px; --from: bottom left; }
+.narrow .pop.account, .narrow .pop.notices { left: 88px; bottom: 16px; }
+.pop.notices { width: 360px; max-height: 60dvh; overflow: auto; }
+.pop header { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 12px; }
+.pop header h2 { font-size: 17px; }
+.pop .item { width: 100%; padding: 11px 12px; border-radius: 10px; display: block; }
+.pop .item b { display: block; font-weight: 600; font-size: 15px; }
+.pop .item small { color: var(--ink-3); font-size: 14px; }
+.pop .item.read b { font-weight: 450; color: var(--ink-2); }
+.pop .group { padding: 10px 12px 12px; display: grid; gap: 8px; border-bottom: 1px solid var(--rule); margin-bottom: 6px; }
+.pop .group .seg { display: flex; } .pop .group .seg button { flex: 1; text-align: center; padding: 0; }
+.pop .service { display: flex; justify-content: space-between; font-size: 15px; color: var(--ink-2); }
+.pop .service b { font-weight: 550; color: var(--ai); } .pop .service b.off { color: var(--bad); }
+.pop .btn { width: 100%; justify-content: flex-start; }
+@media (hover: hover) { .pop .item:hover { background: var(--well); } }
+
+.topbar { display: none; }
+.veil { display: none; }
+.page { min-width: 0; padding-bottom: 96px; }
+.skip { position: absolute; left: 12px; top: -60px; z-index: 950; } .skip:focus { top: 12px; }
+
+/* --- Heading band ---------------------------------------------------------- */
+.band { view-transition-name: band; position: relative; isolation: isolate; overflow: clip; color: var(--on-lapis); background: var(--sky); padding: 26px 40px; --focus: var(--on-lapis); }
+/* Last light warms after a decision. Fades between states, never cuts. */
+.band::before { content: ''; position: absolute; inset: 0; z-index: -1; opacity: 0; transition: opacity 1.1s var(--out); background: var(--sky-approved); }
+.band.approved::before { opacity: 1; }
+.band h1 { font-size: 30px; }
+.band p { color: var(--on-lapis-2); margin-top: 6px; max-width: 72ch; }
+.wrap { max-width: 1240px; padding: 0 40px; }
+
+@media (max-width: 1000px) {
+  .app, .app.narrow { --rail: 304px; grid-template-columns: minmax(0, 1fr); }
+  .topbar { display: flex; align-items: center; gap: 6px; height: 60px; padding: 0 10px; background: var(--lapis); color: var(--on-lapis); position: sticky; top: 0; z-index: 300; --focus: var(--ai-hot); }
+  .topbar a { display: flex; align-items: center; gap: 10px; font: 600 17px/1 var(--head); } .topbar .mark { width: 30px; } .topbar .icon-btn { color: var(--on-lapis); }
+  .rail { position: fixed; z-index: 600; left: 0; width: min(304px, 88%); transform: translateX(-102%); visibility: hidden; transition: transform 240ms var(--out), visibility 0s 240ms; }
+  .rail.open { transform: none; visibility: visible; transition: transform 300ms var(--out), visibility 0s; }
+  .veil { display: block; position: fixed; inset: 0; z-index: 590; background: var(--scrim); }
+  .narrow .rail :is(nav span, .rail-top a span, .queue h2, .queue a > span:last-child, .me > span:last-child) { display: block; }
+  .narrow .rail-top { padding: 0 12px 0 20px; } .narrow .rail nav a { justify-content: flex-start; padding: 0 12px; } .narrow .queue a { justify-content: flex-start; padding: 9px 12px; } .narrow .rail-foot { flex-direction: row; } .narrow .me { flex: 1; }
+  .pop.account, .pop.notices, .narrow .pop.account, .narrow .pop.notices { left: 12px; bottom: 70px; width: min(320px, calc(100% - 24px)); }
+  .band { padding: 22px 18px; } .band h1 { font-size: 25px; } .wrap { padding: 0 18px; }
+}

@@ -181,14 +181,31 @@ def synthesize_case_locally(documents: Sequence[AICaseDocumentInput]) -> AICaseF
 
 
 _DOMAIN_CONCLUSIONS = {
-    "civil_debt": (
-        "Hujjatlar majmuasida qarz yoki shartnomaviy majburiyatni qaytarish "
-        "masalasi markaziy huquqiy muammo sifatida ko'rinadi."
-    ),
     "family": "Hujjatlar majmuasida oilaviy munosabatlardan kelib chiqqan nizo markaziy o'rin tutadi.",
     "labor": "Hujjatlar majmuasida mehnat munosabatlaridan kelib chiqqan nizo markaziy o'rin tutadi.",
     "tax": "Hujjatlar majmuasida soliq majburiyatlari bilan bog'liq nizo markaziy o'rin tutadi.",
 }
+
+
+def _debt_conclusion(synthesis: AICaseFactualSynthesis) -> str:
+    """State the sum and how many documents agree on it; both can be checked."""
+    debts = [amount for amount in synthesis.amounts if amount.amount_type == "debt"]
+    if not debts:
+        return "Nizo qarzni undirish haqida, biroq hujjatlarda qarz summasi aniq ko'rsatilmagan."
+    main = max(debts, key=lambda amount: len(amount.document_ids))
+    if len(debts) > 1:
+        return (
+            "Nizo qarzni undirish haqida, biroq hujjatlarda qarz summasi turlicha: "
+            + ", ".join(amount.amount for amount in debts[:3])
+            + "."
+        )
+    count = len(main.document_ids)
+    if count > 1:
+        return (
+            f"Nizo qarzni undirish haqida. {count} ta hujjat bir xil qarz summasini "
+            f"ko'rsatadi: {main.amount}."
+        )
+    return f"Nizo qarzni undirish haqida. Qarz summasi {main.amount}, u bitta hujjatda ko'rsatilgan."
 
 
 def reason_case_locally(
@@ -204,6 +221,8 @@ def reason_case_locally(
             "to'lov, ashyoviy identifikatorlar va tan olishga oid o'zaro bog'liq "
             "dalillar mavjudligini ko'rsatadi."
         )
+    elif primary.domain == "civil_debt":
+        factual_conclusion = _debt_conclusion(synthesis)
     elif primary.domain in _DOMAIN_CONCLUSIONS:
         factual_conclusion = _DOMAIN_CONCLUSIONS[primary.domain]
     else:

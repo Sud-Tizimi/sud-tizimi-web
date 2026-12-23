@@ -31,6 +31,8 @@ class DocumentListResponse(BaseModel):
 
 class DocumentTextResponse(BaseModel):
     text: str
+    # "ocr" text may contain recognition mistakes; the UI says so.
+    method: str
 
 
 class DocumentAttachRequest(BaseModel):

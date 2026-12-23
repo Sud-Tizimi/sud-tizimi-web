@@ -102,12 +102,11 @@ async def text(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> DocumentTextResponse:
-    """Plain text of a DOCX file, for the in-app preview (browsers can't render DOCX)."""
-    return DocumentTextResponse(
-        text=await document_service.get_docx_text(
-            session, actor=user, document_id=document_id
-        )
+    """Readable text of any document; scans go through local OCR."""
+    content, method = await document_service.get_document_text(
+        session, actor=user, document_id=document_id
     )
+    return DocumentTextResponse(text=content, method=method)
 
 
 @router.delete("/{document_id}", status_code=204, response_class=Response)
