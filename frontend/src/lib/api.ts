@@ -40,7 +40,7 @@ interface RequestOpts extends Omit<RequestInit, 'body'> {
   json?: boolean;
 }
 
-export async function api<T>(path: string, opts: RequestOpts = {}): Promise<T> {
+async function request(path: string, opts: RequestOpts): Promise<Response> {
   const headers = new Headers(opts.headers ?? {});
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -56,7 +56,8 @@ export async function api<T>(path: string, opts: RequestOpts = {}): Promise<T> {
   }
 
   const r = await fetch(`${API_BASE}${path}`, { ...opts, headers, body });
-  if (r.status === 401) {
+  // Without a token a 401 is a failed sign-in, not an expired session.
+  if (r.status === 401 && token) {
     clearOnUnauthorized();
     throw new ApiError(401, 'unauthorized');
   }
@@ -81,8 +82,18 @@ export async function api<T>(path: string, opts: RequestOpts = {}): Promise<T> {
     }
     throw new ApiError(r.status, detail);
   }
+  return r;
+}
+
+export async function api<T>(path: string, opts: RequestOpts = {}): Promise<T> {
+  const r = await request(path, opts);
   if (r.status === 204) return undefined as T;
   return (await r.json()) as T;
+}
+
+/** Fetch a binary response (file download, generated DOCX). */
+export async function apiBlob(path: string, opts: RequestOpts = {}): Promise<Blob> {
+  return (await request(path, opts)).blob();
 }
 
 /** Form upload helper — never JSON-encodes the body. */

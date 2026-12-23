@@ -1,10 +1,11 @@
 """Activity event schemas."""
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .types import UTCDatetime
 
 
 class ActivityEventResponse(BaseModel):
@@ -16,7 +17,7 @@ class ActivityEventResponse(BaseModel):
     actor_role: str = Field(alias="actorRole")
     message_key: str = Field(alias="messageKey")
     meta: dict[str, Any] | None = None
-    at: datetime
+    at: UTCDatetime
 
     model_config = ConfigDict(populate_by_name=True, from_attributes=True)
 

@@ -1,15 +1,16 @@
 """OCR endpoints — file upload (multipart) and direct image.
 
-No auth required for OCR — it's a utility (Phase D MVP). Engine status is
-read-only and safe to expose.
+All endpoints require a signed-in user: files are court material and each run
+costs CPU or paid cloud calls.
 """
 from __future__ import annotations
 
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
+from app.api.deps import get_current_user
 from app.api.schemas.ocr import (
     OcrBox,
     OcrEngineStatus,
@@ -18,7 +19,7 @@ from app.api.schemas.ocr import (
 )
 from app.services import ocr_service
 
-router = APIRouter(prefix="/ocr", tags=["ocr"])
+router = APIRouter(prefix="/ocr", tags=["ocr"], dependencies=[Depends(get_current_user)])
 
 _ALLOWED_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
 _MAX_BYTES = 50 * 1024 * 1024  # 50 MB — slightly above document-upload cap

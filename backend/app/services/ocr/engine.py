@@ -117,9 +117,28 @@ class _TesseractBackend:
 
         pytesseract.get_tesseract_version()
 
-        self.lang = _resolve_tess_lang(lang)
+        self.lang = self._installed_langs(pytesseract, _resolve_tess_lang(lang))
         self._pt = pytesseract
         self._config = ""
+
+    @staticmethod
+    def _installed_langs(pytesseract, lang: str) -> str:
+        """Drop languages without a traineddata pack.
+
+        Tesseract refuses the whole request when one pack is missing, so
+        "uzb+rus+eng" on an English-only install would read nothing at all.
+        """
+        installed = set(pytesseract.get_languages())
+        wanted = lang.split("+")
+        usable = [code for code in wanted if code in installed]
+        if len(usable) < len(wanted):
+            _log.warning(
+                "Tesseract language packs missing: %s (install tesseract-lang)",
+                "+".join(code for code in wanted if code not in installed),
+            )
+        if not usable:
+            raise RuntimeError(f"no tesseract language pack for {lang}")
+        return "+".join(usable)
 
     def run(self, image_path: str) -> OcrOutput:
         """Run several OCR variants and keep the best.

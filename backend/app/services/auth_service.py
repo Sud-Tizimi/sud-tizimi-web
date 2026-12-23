@@ -41,6 +41,9 @@ async def register_user(
     )
     session.add(user)
     await session.flush()
+    # Load server defaults now: reading them lazily after commit would trigger
+    # sync IO on the async session (MissingGreenlet).
+    await session.refresh(user, ["created_at", "updated_at"])
     return user
 
 

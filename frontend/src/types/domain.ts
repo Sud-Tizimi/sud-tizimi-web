@@ -177,6 +177,8 @@ export interface Case {
   assistantId: string;
   /** Optional reason attached when status === 'returned' */
   returnReason?: string;
+  /** Present only in the case list. */
+  documentsCount?: number | null;
 }
 
 /**
@@ -392,7 +394,8 @@ export interface AIAnalysisResult {
 
 export interface AIAnalysisRecord {
   id: string;
-  caseId: string;
+  /** Null when the analysed document is not attached to a case. */
+  caseId: string | null;
   documentId?: string | null;
   status: AIAnalysisStatus;
   provider: string;

@@ -1,15 +1,18 @@
 """Document service — upload, list, download, delete, attach, detach.
 
 Per-user data isolation:
+  * Viewing (get, download, analyse) is open to the uploader and to the judge
+    and assistant of the case the document is attached to.
   * ``list_documents`` defaults to ``scope='mine'`` (uploader_id == me). A
-    judge can pass ``scope='all'`` to see every document in the system.
-  * ``download_document`` allows the uploader + any judge.
-  * ``delete_document`` allows the uploader + any judge.
-  * ``attach_document`` and ``detach_document`` allow the uploader + any
-    judge, and require the case to be visible to the actor.
+    judge can pass ``scope='all'`` to also see documents of assigned cases.
+  * Changing (delete, attach, detach) is open to the uploader and to the judge
+    of the document's case.
+  * An approved case is read-only. While a case is under review only its judge
+    may change its documents.
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -17,15 +20,14 @@ from typing import Optional, Sequence
 
 import aiofiles
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
 from ..core.enums import (
     ActivityType,
-    DocumentCategory,
+    CaseStatus,
     DocumentFileType,
-    NotificationKind,
     UserRole,
 )
 from ..core.ids import gen_document_id
@@ -40,6 +42,7 @@ from ..db.models.case import Case
 from ..db.models.document import Document
 from ..db.models.user import User
 from . import activity_service, case_service, classification_service
+from .ai_law.document_loader import extract_text_from_file
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +86,7 @@ async def _read_into_storage(
                 if written > max_bytes:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"audio_too_large:max_{max_bytes}_bytes",
+                        detail=f"file_too_large:max_{max_bytes}_bytes",
                     )
                 await f.write(chunk)
         # Atomic rename: a Document row is created only after the complete
@@ -155,15 +158,15 @@ async def upload_document(
     if case_id is not None:
         # Scope check: the case must be in the actor's scope.
         case = await case_service.get_case_in_scope(session, case_id, actor)
-        if case.assigned_judge_id != actor.id and case.assistant_id != actor.id:
-            raise HTTPException(status_code=403, detail="forbidden")
-
-    # Classify before persisting so the row is fully populated.
-    classification = classification_service.classify(file.filename, file_type)
+        _assert_case_open(case, actor)
 
     doc_id = gen_document_id()
     dest = build_storage_path(actor.id, doc_id, ext)
     written = await _read_into_storage(file, dest, max_bytes)
+    # Classify before persisting so the row is fully populated.
+    classification = await classification_service.classify_file(
+        file.filename, file_type, dest
+    )
 
     doc = Document(
         id=doc_id,
@@ -193,20 +196,7 @@ async def upload_document(
             message_key="activity.document_added",
             meta={"fileName": file.filename, "size": written},
         )
-        # If the case is still draft and has at least one doc, mark it uploaded.
-        case = await session.get(Case, case_id)
-        if case is not None and case.status.value == "draft":
-            case.status = type(case.status).UPLOADED
-            case.updated_at = datetime.utcnow()
-            await session.flush()
-            await activity_service.record_event(
-                session,
-                case_id=case_id,
-                type=ActivityType.DOCUMENTS_UPLOADED,
-                actor_id=actor.id,
-                message_key="activity.documents_uploaded",
-                meta={"count": 1},
-            )
+        await _mark_uploaded(session, case, actor)
 
     return doc
 
@@ -225,23 +215,41 @@ async def list_documents(
     """Return documents visible to ``actor``.
 
     - ``scope='mine'``  → only the actor's uploads.
-    - ``scope='all'``   → every document (judges only; assistants 403).
+    - ``scope='all'``   → own uploads plus documents of the judge's assigned
+      cases (judges only; assistants 403).
     - ``case_id='…'``   → only docs attached to that case (still scoped).
     """
     stmt = select(Document)
     if case_id is not None:
         # Scope check the case first.
-        case = await case_service.get_case_in_scope(session, case_id, actor)
+        await case_service.get_case_in_scope(session, case_id, actor)
         stmt = stmt.where(Document.case_id == case_id)
     elif scope == "all":
         if actor.role != UserRole.JUDGE:
             raise HTTPException(status_code=403, detail="forbidden")
+        assigned = select(Case.id).where(Case.assigned_judge_id == actor.id)
+        stmt = stmt.where(
+            or_(Document.uploader_id == actor.id, Document.case_id.in_(assigned))
+        )
     else:
         # Default: only the actor's uploads.
         stmt = stmt.where(Document.uploader_id == actor.id)
     stmt = stmt.order_by(Document.uploaded_at.desc())
     res = await session.execute(stmt)
     return list(res.scalars().all())
+
+
+async def count_documents_by_case(
+    session: AsyncSession, case_ids: Sequence[str]
+) -> dict[str, int]:
+    if not case_ids:
+        return {}
+    res = await session.execute(
+        select(Document.case_id, func.count())
+        .where(Document.case_id.in_(case_ids))
+        .group_by(Document.case_id)
+    )
+    return {case_id: count for case_id, count in res.all()}
 
 
 async def list_documents_for_case(
@@ -261,28 +269,64 @@ async def list_documents_for_case(
 # Single
 # ---------------------------------------------------------------------------
 
-async def _assert_can_modify(
-    session: AsyncSession, actor: User, doc: Document
-) -> None:
-    """Uploader can do anything with their own doc. Judges can do anything
-    with any doc (oversight). Assistants cannot touch other assistants' docs.
-    """
-    if actor.role == UserRole.JUDGE:
+def _assert_case_open(case: Case, actor: User) -> None:
+    """409 when the case's documents can no longer be changed by ``actor``."""
+    if case.status == CaseStatus.APPROVED:
+        raise HTTPException(status_code=409, detail="case_locked:approved")
+    if case.status == CaseStatus.UNDER_REVIEW and case.assigned_judge_id != actor.id:
+        raise HTTPException(status_code=409, detail="case_locked:under_review")
+
+
+async def _mark_uploaded(session: AsyncSession, case: Case, actor: User) -> None:
+    """Move a draft case to ``uploaded`` once it has its first document."""
+    if case.status != CaseStatus.DRAFT:
         return
-    if doc.uploader_id == actor.id:
-        return
-    raise HTTPException(status_code=403, detail="forbidden")
+    case.status = CaseStatus.UPLOADED
+    case.updated_at = datetime.utcnow()
+    await session.flush()
+    await activity_service.record_event(
+        session,
+        case_id=case.id,
+        type=ActivityType.DOCUMENTS_UPLOADED,
+        actor_id=actor.id,
+        message_key="activity.documents_uploaded",
+        meta={"count": 1},
+    )
+
+
+async def get_document_in_scope(
+    session: AsyncSession, *, actor: User, document_id: str
+) -> Document:
+    """Fetch a document the actor may view, else 404 (existence is not leaked)."""
+    doc = await session.get(Document, document_id)
+    if doc is not None:
+        if doc.uploader_id == actor.id:
+            return doc
+        case = await session.get(Case, doc.case_id) if doc.case_id else None
+        if case is not None and actor.id in (case.assigned_judge_id, case.assistant_id):
+            return doc
+    raise HTTPException(status_code=404, detail="document_not_found")
+
+
+async def _get_document_for_change(
+    session: AsyncSession, *, actor: User, document_id: str
+) -> Document:
+    """Fetch a document the actor may change, checking its case is not locked."""
+    doc = await get_document_in_scope(session, actor=actor, document_id=document_id)
+    case = await session.get(Case, doc.case_id) if doc.case_id else None
+    is_case_judge = case is not None and case.assigned_judge_id == actor.id
+    if doc.uploader_id != actor.id and not is_case_judge:
+        raise HTTPException(status_code=403, detail="forbidden")
+    if case is not None:
+        _assert_case_open(case, actor)
+    return doc
 
 
 async def get_document_for_download(
     session: AsyncSession, *, actor: User, document_id: str
 ) -> tuple[Document, Path]:
     """Resolve a document to its on-disk path after a permission check."""
-    doc = await session.get(Document, document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="document_not_found")
-    if actor.role != UserRole.JUDGE and doc.uploader_id != actor.id:
-        raise HTTPException(status_code=404, detail="document_not_found")
+    doc = await get_document_in_scope(session, actor=actor, document_id=document_id)
     try:
         path = resolve_storage_path(doc.storage_path)
     except FileNotFoundError:
@@ -294,13 +338,28 @@ async def get_document_for_download(
     return doc, path
 
 
+async def get_docx_text(
+    session: AsyncSession, *, actor: User, document_id: str
+) -> str:
+    """Extract the text of a DOCX document after a permission check."""
+    doc, path = await get_document_for_download(
+        session, actor=actor, document_id=document_id
+    )
+    if doc.file_type != DocumentFileType.DOCX:
+        raise HTTPException(status_code=415, detail="text_preview_docx_only")
+    try:
+        text, _, _ = await asyncio.to_thread(
+            lambda: extract_text_from_file(path.read_bytes(), doc.file_name)
+        )
+    except Exception as exc:  # noqa: BLE001 — damaged or mislabelled file
+        raise HTTPException(status_code=422, detail="file_unreadable") from exc
+    return text
+
+
 async def delete_document(
     session: AsyncSession, *, actor: User, document_id: str
 ) -> None:
-    doc = await session.get(Document, document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="document_not_found")
-    await _assert_can_modify(session, actor, doc)
+    doc = await _get_document_for_change(session, actor=actor, document_id=document_id)
     try:
         path = resolve_storage_path(doc.storage_path)
         delete_file_silently(path)
@@ -329,13 +388,9 @@ async def delete_document(
 async def attach_document(
     session: AsyncSession, *, actor: User, document_id: str, case_id: str
 ) -> Document:
-    doc = await session.get(Document, document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="document_not_found")
-    await _assert_can_modify(session, actor, doc)
+    doc = await _get_document_for_change(session, actor=actor, document_id=document_id)
     case = await case_service.get_case_in_scope(session, case_id, actor)
-    if case.assigned_judge_id != actor.id and case.assistant_id != actor.id:
-        raise HTTPException(status_code=403, detail="forbidden")
+    _assert_case_open(case, actor)
     doc.case_id = case.id
     case.updated_at = datetime.utcnow()
     await session.flush()
@@ -347,16 +402,14 @@ async def attach_document(
         message_key="activity.document_added",
         meta={"fileName": doc.file_name, "attached": True},
     )
+    await _mark_uploaded(session, case, actor)
     return doc
 
 
 async def detach_document(
     session: AsyncSession, *, actor: User, document_id: str
 ) -> Document:
-    doc = await session.get(Document, document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="document_not_found")
-    await _assert_can_modify(session, actor, doc)
+    doc = await _get_document_for_change(session, actor=actor, document_id=document_id)
     if doc.case_id is None:
         # Already orphan.
         return doc

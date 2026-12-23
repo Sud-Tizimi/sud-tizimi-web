@@ -6,7 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import { Card, CardHeader, CardTitle, CardDescription, Button } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
-import { api, ApiError } from '@/lib/api';
+import { api, apiForm, ApiError } from '@/lib/api';
+import { isEnabled } from '@/lib/featureFlags';
 import type { UserPublic, LoginResponse } from '@/types/domain';
 
 export function Register() {
@@ -42,11 +43,7 @@ export function Register() {
       const form = new FormData();
       form.append('username', email);
       form.append('password', password);
-      const r = await fetch('/api/auth/login', { method: 'POST', body: form });
-      if (!r.ok) {
-        throw new ApiError(r.status, 'login_after_register_failed');
-      }
-      const data = (await r.json()) as LoginResponse;
+      const data = await apiForm<LoginResponse>('/api/auth/login', form);
       setSession(data.accessToken, data.user);
       navigate('/dashboard', { replace: true });
     } catch (e) {
@@ -54,8 +51,8 @@ export function Register() {
       const key =
         detail === 'email_taken'
           ? 'auth.errors.emailTaken'
-          : detail === 'weakPassword'
-            ? 'auth.errors.weakPassword'
+          : detail === 'judge_registration_closed'
+            ? 'auth.errors.forbidden'
             : 'auth.login.networkError';
       setError(t(key));
     } finally {
@@ -106,47 +103,49 @@ export function Register() {
           />
         </label>
 
-        <fieldset className="flex flex-col gap-1.5">
-          <legend className="text-caption font-medium text-ink mb-1">
-            {t('auth.register.role')}
-          </legend>
-          <div className="grid grid-cols-2 gap-2">
-            <label
-              className={`flex items-center gap-2 p-3 rounded-md border cursor-pointer transition-colors ${
-                role === 'judge'
-                  ? 'border-primary-500 bg-primary-50/40'
-                  : 'border-outline-soft hover:border-outline'
-              }`}
-            >
-              <input
-                type="radio"
-                name="role"
-                value="judge"
-                checked={role === 'judge'}
-                onChange={() => setRole('judge')}
-                className="accent-primary-500"
-              />
-              <span className="text-body-md text-ink">{t('auth.register.role.judge')}</span>
-            </label>
-            <label
-              className={`flex items-center gap-2 p-3 rounded-md border cursor-pointer transition-colors ${
-                role === 'assistant'
-                  ? 'border-primary-500 bg-primary-50/40'
-                  : 'border-outline-soft hover:border-outline'
-              }`}
-            >
-              <input
-                type="radio"
-                name="role"
-                value="assistant"
-                checked={role === 'assistant'}
-                onChange={() => setRole('assistant')}
-                className="accent-primary-500"
-              />
-              <span className="text-body-md text-ink">{t('auth.register.role.assistant')}</span>
-            </label>
-          </div>
-        </fieldset>
+        {isEnabled('judgeRegistration') && (
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="text-caption font-medium text-ink mb-1">
+              {t('auth.register.role')}
+            </legend>
+            <div className="grid grid-cols-2 gap-2">
+              <label
+                className={`flex items-center gap-2 p-3 rounded-md border cursor-pointer transition-colors ${
+                  role === 'judge'
+                    ? 'border-primary-500 bg-primary-50/40'
+                    : 'border-outline-soft hover:border-outline'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="role"
+                  value="judge"
+                  checked={role === 'judge'}
+                  onChange={() => setRole('judge')}
+                  className="accent-primary-500"
+                />
+                <span className="text-body-md text-ink">{t('auth.register.role.judge')}</span>
+              </label>
+              <label
+                className={`flex items-center gap-2 p-3 rounded-md border cursor-pointer transition-colors ${
+                  role === 'assistant'
+                    ? 'border-primary-500 bg-primary-50/40'
+                    : 'border-outline-soft hover:border-outline'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="role"
+                  value="assistant"
+                  checked={role === 'assistant'}
+                  onChange={() => setRole('assistant')}
+                  className="accent-primary-500"
+                />
+                <span className="text-body-md text-ink">{t('auth.register.role.assistant')}</span>
+              </label>
+            </div>
+          </fieldset>
+        )}
 
         {role === 'judge' && (
           <label className="flex flex-col gap-1.5">

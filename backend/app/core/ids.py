@@ -5,8 +5,11 @@ import uuid
 
 
 def gen_session_id() -> str:
-    """Format: sess-{epoch_seconds}-{4 hex chars}"""
-    return f"sess-{int(time.time())}-{secrets.token_hex(2)}"
+    """Format: sess-{epoch_seconds}-{32 hex chars}.
+
+    The WebSocket is reachable by session ID alone, so it must not be guessable.
+    """
+    return f"sess-{int(time.time())}-{secrets.token_hex(16)}"
 
 
 def gen_entry_id(speaker_id: str, at_ms: int) -> str:

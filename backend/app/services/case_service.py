@@ -142,7 +142,7 @@ async def update_case(
     assigned_judge_id: Optional[str] = None,
 ) -> Case:
     """Edit a case. Only the owning assistant can do it, and only while the
-    case is in ``draft`` or ``returned`` (i.e. not under review / approved).
+    case is in ``draft``, ``uploaded`` or ``returned`` (i.e. not under review / approved).
     A no-op request (no field provided) is rejected with 400.
 
     The ``case_number`` and ``assigned_judge_id`` re-validations mirror the
@@ -152,10 +152,10 @@ async def update_case(
     case = await get_case_in_scope(session, case_id, actor)
     if actor.role != UserRole.ASSISTANT or case.assistant_id != actor.id:
         raise HTTPException(status_code=403, detail="forbidden")
-    if case.status not in (CaseStatus.DRAFT, CaseStatus.RETURNED):
+    if case.status not in (CaseStatus.DRAFT, CaseStatus.UPLOADED, CaseStatus.RETURNED):
         raise HTTPException(
             status_code=409,
-            detail="case_locked:only_draft_or_returned_can_be_edited",
+            detail="case_locked:only_draft_uploaded_or_returned_can_be_edited",
         )
 
     if (
@@ -206,7 +206,7 @@ async def delete_case(
     session: AsyncSession, *, actor: User, case_id: str
 ) -> None:
     """Delete a case. Only the owning assistant can do it, and only while
-    the case is still in ``draft`` (a case that's already been submitted,
+    the case is still in ``draft`` or ``uploaded`` (a case that's already been submitted,
     approved, or returned lives on the audit trail).
 
     Attached documents are NOT deleted — the ``documents.case_id`` FK is
@@ -221,10 +221,10 @@ async def delete_case(
     case = await get_case_in_scope(session, case_id, actor)
     if actor.role != UserRole.ASSISTANT or case.assistant_id != actor.id:
         raise HTTPException(status_code=403, detail="forbidden")
-    if case.status != CaseStatus.DRAFT:
+    if case.status not in (CaseStatus.DRAFT, CaseStatus.UPLOADED):
         raise HTTPException(
             status_code=409,
-            detail="case_locked:only_draft_can_be_deleted",
+            detail="case_locked:only_draft_or_uploaded_can_be_deleted",
         )
 
     await session.delete(case)

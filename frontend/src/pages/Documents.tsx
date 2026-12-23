@@ -36,7 +36,10 @@ import {
   useDetachDocument,
   useDocuments,
 } from '@/hooks/queries';
-import type { CaseDocument, DocumentCategory } from '@/types/domain';
+import { canChangeCaseDocuments } from '@/lib/caseRules';
+import { documentErrorKey } from '@/lib/documentErrors';
+import { downloadDocument } from '@/lib/download';
+import type { Case, CaseDocument, DocumentCategory } from '@/types/domain';
 
 const PILL_TEXT_CLASS = 'normal-case tracking-normal';
 
@@ -59,7 +62,8 @@ function formatBytes(bytes: number): string {
 export function Documents() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { role } = useAuth();
+  const { role, user } = useAuth();
+  const userId = user?.id ?? '';
 
   const [scope, setScope] = useState<Scope>('mine');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -77,11 +81,21 @@ export function Documents() {
   const detachMut = useDetachDocument();
   const deleteMut = useDeleteDocument();
 
+  const [error, setError] = useState<string | null>(null);
+  const fail = (e: unknown) => setError(t(documentErrorKey(e)));
+
   const caseById = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const c of cases) m.set(c.id, c.caseNumber);
+    const m = new Map<string, Case>();
+    for (const c of cases) m.set(c.id, c);
     return m;
   }, [cases]);
+
+  // Mirrors the server: the uploader or the case's judge, while the case is open.
+  const canChange = (d: CaseDocument) => {
+    const c = d.caseId ? caseById.get(d.caseId) : undefined;
+    if (!d.caseId) return d.uploaderId === userId;
+    return !!c && canChangeCaseDocuments(c, userId) && (d.uploaderId === userId || c.assignedJudgeId === userId);
+  };
 
   const filtered = useMemo(() => {
     let next = docs;
@@ -143,16 +157,16 @@ export function Documents() {
             onChange={(e) => setStatus(e.target.value as StatusFilter)}
             className="h-9 px-3 rounded-md border border-outline-soft bg-white text-body-md text-ink focus:outline-none focus:border-primary-500"
           >
-            <option value="all">{t('documents.filter.status')}: all</option>
+            <option value="all">{t('documents.filter.status')}: {t('documents.filter.any')}</option>
             <option value="orphan">{t('documents.status.orphan')}</option>
-            <option value="attached">{t('documents.filter.status')}: attached</option>
+            <option value="attached">{t('documents.filter.attached')}</option>
           </select>
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value as DocumentCategory | 'all')}
             className="h-9 px-3 rounded-md border border-outline-soft bg-white text-body-md text-ink focus:outline-none focus:border-primary-500"
           >
-            <option value="all">{t('documents.filter.category')}: all</option>
+            <option value="all">{t('documents.filter.category')}: {t('documents.filter.any')}</option>
             {CATEGORIES.map((c) => (
               <option key={c} value={c}>
                 {t(`documentCategory.${c}`)}
@@ -161,6 +175,12 @@ export function Documents() {
           </select>
         </div>
       </Card>
+
+      {error && (
+        <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-body-md text-error">
+          {error}
+        </div>
+      )}
 
       <Card padding="none">
         <CardHeader className="px-6 pt-6">
@@ -218,13 +238,24 @@ export function Documents() {
                   <DocumentRow
                     key={d.id}
                     doc={d}
-                    caseNumberLabel={d.caseId ? caseById.get(d.caseId) ?? d.caseId : null}
-                    onDownload={() => downloadFile(d.id, d.fileName)}
-                    onAttach={(caseId) => attachMut.mutate({ id: d.id, caseId })}
-                    onDetach={() => detachMut.mutate(d.id)}
+                    caseNumberLabel={d.caseId ? caseById.get(d.caseId)?.caseNumber ?? d.caseId : null}
+                    onDownload={() => {
+                      setError(null);
+                      downloadDocument(d.id, d.fileName).catch(fail);
+                    }}
+                    canChange={canChange(d)}
+                    onAttach={(caseId) => {
+                      setError(null);
+                      attachMut.mutate({ id: d.id, caseId }, { onError: fail });
+                    }}
+                    onDetach={() => {
+                      setError(null);
+                      detachMut.mutate(d.id, { onError: fail });
+                    }}
                     onDelete={() => {
                       if (window.confirm(t('documents.delete.confirm'))) {
-                        deleteMut.mutate(d.id);
+                        setError(null);
+                        deleteMut.mutate(d.id, { onError: fail });
                       }
                     }}
                     pending={
@@ -246,6 +277,7 @@ export function Documents() {
 function DocumentRow({
   doc,
   caseNumberLabel,
+  canChange,
   onDownload,
   onAttach,
   onDetach,
@@ -254,6 +286,7 @@ function DocumentRow({
 }: {
   doc: CaseDocument;
   caseNumberLabel: string | null;
+  canChange: boolean;
   onDownload: () => void;
   onAttach: (caseId: string) => void;
   onDetach: () => void;
@@ -262,6 +295,7 @@ function DocumentRow({
 }) {
   const { t } = useTranslation();
   const { data: cases = [] } = useCases();
+  const userId = useAuth().user?.id ?? '';
   return (
     <tr
       className={cn(
@@ -317,31 +351,35 @@ function DocumentRow({
           >
             <Download className="h-4 w-4" />
           </button>
-          {doc.caseId ? (
-            <button
-              type="button"
-              onClick={onDetach}
-              aria-label={t('documents.action.detach')}
-              title={t('documents.action.detach')}
-              className="h-8 w-8 rounded-md text-ink-muted hover:text-ink hover:bg-surface-container inline-flex items-center justify-center transition-colors"
-            >
-              <Link2Off className="h-4 w-4" />
-            </button>
-          ) : (
-            <AttachPicker
-              cases={cases}
-              onPick={(caseId) => onAttach(caseId)}
-            />
+          {canChange && (
+            <>
+              {doc.caseId ? (
+                <button
+                  type="button"
+                  onClick={onDetach}
+                  aria-label={t('documents.action.detach')}
+                  title={t('documents.action.detach')}
+                  className="h-8 w-8 rounded-md text-ink-muted hover:text-ink hover:bg-surface-container inline-flex items-center justify-center transition-colors"
+                >
+                  <Link2Off className="h-4 w-4" />
+                </button>
+              ) : (
+                <AttachPicker
+                  cases={cases.filter((c) => canChangeCaseDocuments(c, userId))}
+                  onPick={(caseId) => onAttach(caseId)}
+                />
+              )}
+              <button
+                type="button"
+                onClick={onDelete}
+                aria-label={t('documents.action.delete')}
+                title={t('documents.action.delete')}
+                className="h-8 w-8 rounded-md text-ink-muted hover:text-error hover:bg-error-container/40 inline-flex items-center justify-center transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label={t('documents.action.delete')}
-            title={t('documents.action.delete')}
-            className="h-8 w-8 rounded-md text-ink-muted hover:text-error hover:bg-error-container/40 inline-flex items-center justify-center transition-colors"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
         </div>
       </td>
     </tr>
@@ -380,40 +418,4 @@ function AttachPicker({
       ))}
     </select>
   );
-}
-
-/** Open the document download in a new tab. We can't use a plain
- * ``<a href>`` because the auth header must be attached — so we
- * fetch with the bearer token, then navigate to a blob URL. */
-function downloadFile(id: string, fileName: string) {
-  // Read the token from the store directly (we're outside React).
-  // The api wrapper already injects Authorization; we just need to
-  // convert the response into a blob URL.
-  import('@/stores/authStore').then(({ useAuthStore }) => {
-    const token = useAuthStore.getState().token;
-    if (!token) {
-      window.location.assign('/login');
-      return;
-    }
-    fetch(`/api/documents/${id}/download`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (r) => {
-        if (!r.ok) throw new Error('download_failed');
-        const blob = await r.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-      })
-      .catch(() => {
-        // Soft fail — server may have returned 410 for seeded files.
-        // We just don't pop a download dialog in that case.
-        window.alert('Download failed (seeded files have no on-disk bytes).');
-      });
-  });
 }

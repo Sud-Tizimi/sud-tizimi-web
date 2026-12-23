@@ -17,12 +17,12 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, CardHeader, CardTitle } from '@/components/ui';
+import { api, apiBlob, apiForm, ApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { saveBlob } from '@/lib/download';
 import { mergeCompletedAsrChunks, type CompletedAsrChunk } from '@/lib/liveAsrChunks';
 import { getMicrophoneIssue, getUserMediaOrThrow, toMicrophoneIssue, type MicrophoneIssue } from '@/lib/microphone';
 import type { ASRSegment, ASRTranscriptionResponse, ASRWord } from '@/types/domain';
-
-const API_BASE: string = (import.meta.env.VITE_API_URL as string | undefined) || '';
 
 type Mode = 'upload' | 'live' | 'local';
 type Provider = 'openrouter' | 'aistudio';
@@ -114,19 +114,15 @@ export function Sessions() {
   }, []);
 
   async function loadLocalMeta() {
-    try {
-      const [healthRes, langRes] = await Promise.all([
-        fetch(`${API_BASE}/api/asr/local/health`),
-        fetch(`${API_BASE}/api/asr/local/languages`),
-      ]);
-      if (healthRes.ok) setLocalHealth(await healthRes.json());
-      if (langRes.ok) {
-        const data = await langRes.json();
-        const langs = normalizeLanguages(data);
-        if (langs.length) setLocalLanguages(langs);
-      }
-    } catch {
-      setLocalHealth({ status: 'offline' });
+    // Independent requests: a missing language list must not hide the health status.
+    const [health, languages] = await Promise.allSettled([
+      api<Record<string, unknown>>('/api/asr/local/health'),
+      api<unknown>('/api/asr/local/languages'),
+    ]);
+    setLocalHealth(health.status === 'fulfilled' ? health.value : { status: 'offline' });
+    if (languages.status === 'fulfilled') {
+      const langs = normalizeLanguages(languages.value);
+      if (langs.length) setLocalLanguages(langs);
     }
   }
 
@@ -156,14 +152,12 @@ export function Sessions() {
     form.append('diarize', opts?.diarize ? 'true' : 'false');
 
     try {
-      const response = await fetch(`${API_BASE}/api/asr/transcribe`, { method: 'POST', body: form });
-      if (!response.ok) throw new Error(await response.text());
-      const data = (await response.json()) as ASRTranscriptionResponse;
+      const data = await apiForm<ASRTranscriptionResponse>('/api/asr/transcribe', form);
       setResult(data);
       setEditRows(data.segments);
       setState('done');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'ASR failed');
+      setError(describeAsrError(t, e));
       setState('error');
     }
   }
@@ -227,7 +221,7 @@ export function Sessions() {
       setState('done');
     } else {
       setState('error');
-      setError((current) => current || 'ASR failed for every recorded chunk');
+      setError((current) => current || t('asr.errors.failed'));
     }
   }
 
@@ -254,7 +248,7 @@ export function Sessions() {
     recorder.start(LIVE_RECORDER_TIMESLICE_MS);
     chunkRotateTimerRef.current = window.setTimeout(() => {
       void finalizeLiveChunk(true).catch((cause) => {
-        setError(cause instanceof Error ? cause.message : 'live_chunk_failed');
+        setError(describeAsrError(t, cause));
       });
     }, LIVE_CHUNK_MS);
   }
@@ -306,7 +300,7 @@ export function Sessions() {
         setLiveChunkProgress((current) => ({ ...current, completed: current.completed + 1 }));
       } catch (cause) {
         setLiveChunkProgress((current) => ({ ...current, failed: current.failed + 1 }));
-        setError(cause instanceof Error ? cause.message : 'live_chunk_failed');
+        setError(describeAsrError(t, cause));
       }
     });
   }
@@ -318,9 +312,7 @@ export function Sessions() {
     form.append('provider', liveProviderRef.current);
     form.append('language', liveLanguageRef.current);
     form.append('diarize', 'true');
-    const response = await fetch(`${API_BASE}/api/asr/transcribe`, { method: 'POST', body: form });
-    if (!response.ok) throw new Error((await response.text()).slice(0, 500));
-    return (await response.json()) as ASRTranscriptionResponse;
+    return apiForm<ASRTranscriptionResponse>('/api/asr/transcribe', form);
   }
 
   function cleanupMedia() {
@@ -404,18 +396,14 @@ export function Sessions() {
         text: seg.text || segmentText(seg.words),
       })),
     };
-    const response = await fetch(`${API_BASE}/api/asr/export/docx`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = t('asr.downloadFilename');
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      saveBlob(
+        await apiBlob('/api/asr/export/docx', { method: 'POST', body: payload }),
+        t('asr.downloadFilename'),
+      );
+    } catch (e) {
+      setError(describeAsrError(t, e));
+    }
   }
 
   return (
@@ -468,7 +456,7 @@ export function Sessions() {
                   <p className="text-headline-md font-mono tabular-nums mt-3">{formatDuration(recordSecs)}</p>
                   <p className="text-body-md text-ink-muted mt-1">{t('asr.liveStopHint')}</p>
                   {(recording || liveChunkProgress.sent > 0) && (
-                    <p className="text-body-sm text-ink-muted mt-2">
+                    <p className="text-caption text-ink-muted mt-2">
                       {t('asr.liveChunkProgress', liveChunkProgress)}
                     </p>
                   )}
@@ -626,6 +614,15 @@ async function stopMediaRecorder(recorder: MediaRecorder | null): Promise<void> 
     recorder.addEventListener('stop', () => resolve(), { once: true });
     recorder.stop();
   });
+}
+
+function describeAsrError(t: (key: string) => string, error: unknown): string {
+  const detail = error instanceof ApiError ? error.detail : '';
+  if (detail.endsWith('_api_key_missing')) return t('asr.errors.notConfigured');
+  if (detail.startsWith('local_asr_unavailable') || detail.startsWith('openrouter_unavailable')) {
+    return t('asr.errors.serviceUnavailable');
+  }
+  return t('asr.errors.failed');
 }
 
 function describeMicrophoneIssue(t: (key: string) => string, issue: MicrophoneIssue): string {

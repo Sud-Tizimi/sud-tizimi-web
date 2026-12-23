@@ -45,7 +45,9 @@ import {
 } from '@/hooks/queries';
 import { isEnabled } from '@/lib/featureFlags';
 import { CASE_STATUS_BADGE } from '@/lib/caseStyles';
+import { canChangeCaseDocuments, canDeleteCase, canEditCase } from '@/lib/caseRules';
 import { cn } from '@/lib/cn';
+import { documentErrorKey } from '@/lib/documentErrors';
 
 type Tab = 'documents' | 'timeline';
 
@@ -120,7 +122,7 @@ export function CaseDetail() {
   const isJudge = role === 'judge';
   const isAssistantOwner = isAssistant && caseItem.assistantId === me;
   const isJudgeOwner = isJudge && caseItem.assignedJudgeId === me;
-  const canUploadDocuments = isAssistantOwner || isJudgeOwner;
+  const canChangeDocuments = canChangeCaseDocuments(caseItem, me);
 
   // Phase A: doc count is unknown on detail page (we only show seeded counts in
   // the list view). The submit guard ``documents.length > 0`` is satisfied by
@@ -137,8 +139,12 @@ export function CaseDetail() {
   // Edit / delete rules mirror the server's. The page hides the controls
   // when the case is locked; the server still rejects the action with
   // 409 ``case_locked`` if the UI is bypassed.
-  const canEdit = isAssistantOwner && (caseItem.status === 'draft' || caseItem.status === 'returned');
-  const canDeleteCase = isAssistantOwner && caseItem.status === 'draft';
+  const canEdit = canEditCase(caseItem, me);
+  const canDelete = canDeleteCase(caseItem, me);
+
+  const actionError =
+    submitMut.error ?? approveMut.error ?? returnMut.error ?? reopenMut.error ??
+    deleteMut.error ?? deleteDocMut.error ?? analyzeCaseMut.error;
 
   const statusBadge = CASE_STATUS_BADGE[caseItem.status];
 
@@ -167,7 +173,7 @@ export function CaseDetail() {
                 {t('caseMgmt.detail.actions.edit')}
               </Button>
             )}
-            {canDeleteCase && (
+            {canDelete && (
               <Button
                 variant="ghost"
                 size="md"
@@ -270,8 +276,14 @@ export function CaseDetail() {
         </p>
       </div>
 
+      {actionError && (
+        <div role="alert" className="mb-6 rounded-md border border-red-200 bg-red-50 p-3 text-body-md text-error">
+          {t(documentErrorKey(actionError))}
+        </div>
+      )}
+
       {/* 3-pane layout */}
-      <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr_360px] gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)_340px] gap-6">
         {/* LEFT — case info + documents */}
         <div className="flex flex-col gap-6 min-w-0">
           <Card padding="md">
@@ -283,14 +295,14 @@ export function CaseDetail() {
               <Pair label={t('caseMgmt.detail.info.citizen')}>{caseItem.citizenName}</Pair>
               <Pair label={t('caseMgmt.detail.info.judge')}>
                 <span className="inline-flex items-center gap-1.5">
-                  <Scale className="h-3.5 w-3.5 text-ink-muted" />
-                  <span className="truncate">{judge?.fullName ?? caseItem.assignedJudgeId}</span>
+                  <Scale className="h-3.5 w-3.5 text-ink-muted shrink-0" />
+                  <span>{judge?.fullName ?? caseItem.assignedJudgeId}</span>
                 </span>
               </Pair>
               <Pair label={t('caseMgmt.detail.info.assistant')}>
                 <span className="inline-flex items-center gap-1.5">
                   <FileSignature className="h-3.5 w-3.5 text-ink-muted" />
-                  <span className="truncate">{assistant?.fullName ?? caseItem.assistantId}</span>
+                  <span>{assistant?.fullName ?? caseItem.assistantId}</span>
                 </span>
               </Pair>
               <Pair label={t('caseMgmt.detail.info.created')}>
@@ -311,7 +323,7 @@ export function CaseDetail() {
             </dl>
             {caseItem.returnReason && (
               <div className="mt-4 pt-4 border-t border-outline-soft">
-                <p className="text-mono text-error mb-1">Return reason</p>
+                <p className="text-mono text-error mb-1">{t('caseMgmt.detail.info.returnReason')}</p>
                 <p className="text-body-md text-ink leading-relaxed">
                   {caseItem.returnReason}
                 </p>
@@ -344,7 +356,7 @@ export function CaseDetail() {
 
             {tab === 'documents' ? (
               <>
-                {canUploadDocuments && (
+                {canChangeDocuments && (
                   <InlineUpload caseId={caseItem.id} />
                 )}
                 <div className="mt-3">
@@ -357,16 +369,7 @@ export function CaseDetail() {
                 </div>
                 {documents.length > 0 && (
                   <div className="mt-3 flex items-center justify-end gap-2">
-                    {previewDoc && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => downloadFileForToken(previewDoc.id, previewDoc.fileName)}
-                      >
-                        Download
-                      </Button>
-                    )}
-                    {previewDoc && isAssistantOwner && (
+                    {previewDoc && canChangeDocuments && (isJudgeOwner || previewDoc.uploaderId === me) && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -399,8 +402,11 @@ export function CaseDetail() {
         </div>
 
         {/* CENTER — preview */}
-        <div className="min-w-0 min-h-[640px]">
-          <Card padding="none" className="h-full flex flex-col">
+        <div className="min-w-0">
+          <Card
+            padding="none"
+            className="flex flex-col min-h-[640px] xl:sticky xl:top-20 xl:h-[calc(100vh-6rem)]"
+          >
             <CardHeader className="px-4 pt-4">
               <div>
                 <CardTitle className="inline-flex items-center gap-2">
@@ -460,40 +466,9 @@ function Pair({ label, children }: { label: string; children: React.ReactNode })
   return (
     <div className="min-w-0">
       <dt className="text-mono text-ink-muted">{label}</dt>
-      <dd className="text-body-md text-ink mt-0.5 truncate">{children}</dd>
+      <dd className="text-body-md text-ink mt-0.5 break-words">{children}</dd>
     </div>
   );
-}
-
-/** Inline download that attaches the bearer token. Mirrors the helper in
- * /pages/Documents.tsx; we duplicate it here to keep the two routes
- * independent. */
-function downloadFileForToken(id: string, fileName: string) {
-  import('@/stores/authStore').then(({ useAuthStore }) => {
-    const token = useAuthStore.getState().token;
-    if (!token) {
-      window.location.assign('/login');
-      return;
-    }
-    fetch(`/api/documents/${id}/download`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (r) => {
-        if (!r.ok) throw new Error('download_failed');
-        const blob = await r.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-      })
-      .catch(() => {
-        window.alert('Download failed (seeded files have no on-disk bytes).');
-      });
-  });
 }
 
 function Tabs({
@@ -532,8 +507,7 @@ function Tabs({
 // ---------------------------------------------------------------------------
 // InlineUpload — case-scoped queue that posts files to /api/cases/{id}/documents.
 // We render this above the doc list on the case detail page when the
-// assistant owns the case and it's in a state that accepts new docs
-// (draft / returned).
+// user may change the case's documents (see lib/caseRules).
 // ---------------------------------------------------------------------------
 function InlineUpload({ caseId }: { caseId: string }) {
   const { t } = useTranslation();
@@ -622,7 +596,7 @@ function InlineUpload({ caseId }: { caseId: string }) {
           if (files.length > 0) addFiles(files);
         }}
       />
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-body-md font-medium text-ink inline-flex items-center gap-2">
             <UploadIcon className="h-4 w-4 text-primary-500" />

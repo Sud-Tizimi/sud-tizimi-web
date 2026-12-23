@@ -1,33 +1,25 @@
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FileText, Download, Eye, Sparkles, Loader2 } from 'lucide-react';
+import { FileText, FileX, Download, Eye, Sparkles, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { cn } from '@/lib/cn';
+import { documentErrorKey } from '@/lib/documentErrors';
+import { downloadDocument } from '@/lib/download';
 import { isEnabled } from '@/lib/featureFlags';
-import { useAnalyzeDocument } from '@/hooks/queries';
+import { useAnalyzeDocument, useDocumentFile, useDocumentText } from '@/hooks/queries';
 import type { CaseDocument } from '@/types/domain';
 
 interface Props {
   document: CaseDocument | null;
-  /** Used by the "Analyze" button so the mutation can invalidate
-   * the case-level AI panel after a successful run. Optional — the
-   * button stays available even when not provided. */
+  /** Lets the "Analyze" mutation refresh the case-level AI panel. */
   caseId?: string | null;
-  /** Phase A: there is no real download yet. Hidden in Phase A; the
-   * button is rendered but disabled. Phase B will wire it to
-   * `/api/documents/{id}/download`. */
-  downloadDisabled?: boolean;
 }
 
-/**
- * Document preview pane. Phase A renders the same mock surface as CP1 but
- * receives the document via prop instead of reading it from the (now
- * removed) caseStore. The download button is disabled because no real file
- * is on disk in Phase A.
- */
-export function DocumentPreview({ document, caseId, downloadDisabled = true }: Props) {
+export function DocumentPreview({ document, caseId }: Props) {
   const { t } = useTranslation();
   const analyzeMut = useAnalyzeDocument();
-  const showAnalyze = isEnabled('aiAnalysis') && !!document;
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => setError(null), [document?.id]);
 
   if (!document) {
     return (
@@ -45,10 +37,11 @@ export function DocumentPreview({ document, caseId, downloadDisabled = true }: P
     );
   }
 
+  const fail = (e: unknown) => setError(t(documentErrorKey(e)));
+
   return (
     <div className="flex flex-col h-full">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-outline-soft bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-outline-soft bg-white">
         <div className="flex items-center gap-3 min-w-0">
           <div className="h-8 w-8 rounded-md bg-primary-50 text-primary-500 inline-flex items-center justify-center shrink-0">
             <FileText className="h-4 w-4" />
@@ -56,43 +49,56 @@ export function DocumentPreview({ document, caseId, downloadDisabled = true }: P
           <div className="min-w-0">
             <p className="text-body-md font-medium text-ink truncate">{document.fileName}</p>
             <p className="text-caption font-mono text-ink-muted">
-              {(document.fileType as string).toUpperCase()} · {document.detectedTypeLabel}
+              {document.fileType.toUpperCase()} · {t(`documentType.${document.detectedType}`)}
             </p>
           </div>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          leftIcon={<Download className="h-4 w-4" />}
-          disabled={downloadDisabled}
-        >
-          Download
-        </Button>
-        {showAnalyze && (
+        <div className="flex items-center gap-2">
           <Button
             size="sm"
             variant="secondary"
-            leftIcon={
-              analyzeMut.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4" />
-              )
-            }
-            disabled={analyzeMut.isPending}
-            onClick={() =>
-              document &&
-              analyzeMut.mutate({ documentId: document.id, caseId: caseId ?? null })
-            }
+            leftIcon={<Download className="h-4 w-4" />}
+            onClick={() => {
+              setError(null);
+              downloadDocument(document.id, document.fileName).catch(fail);
+            }}
           >
-            {t('aiAnalysis.buttonShort')}
+            {t('documents.action.download')}
           </Button>
-        )}
+          {isEnabled('aiAnalysis') && (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={
+                analyzeMut.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )
+              }
+              disabled={analyzeMut.isPending}
+              onClick={() => {
+                setError(null);
+                analyzeMut.mutate(
+                  { documentId: document.id, caseId: caseId ?? null },
+                  { onError: fail },
+                );
+              }}
+            >
+              {t('aiAnalysis.buttonShort')}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Body */}
-      <div className="flex-1 bg-surface-container-low p-6 overflow-auto">
-        <PreviewSurface doc={document} />
+      {error && (
+        <p role="alert" className="px-4 py-2 text-body-md text-error bg-red-50 border-b border-red-200">
+          {error}
+        </p>
+      )}
+
+      <div className="flex-1 min-h-0 flex flex-col bg-surface-container-low">
+        <PreviewSurface key={document.id} doc={document} />
       </div>
     </div>
   );
@@ -100,65 +106,61 @@ export function DocumentPreview({ document, caseId, downloadDisabled = true }: P
 
 function PreviewSurface({ doc }: { doc: CaseDocument }) {
   const { t } = useTranslation();
+  const isDocx = doc.fileType === 'docx';
+  const file = useDocumentFile(doc.id, !isDocx);
+  const text = useDocumentText(doc.id, isDocx);
+  const url = useObjectUrl(file.data);
 
-  // For PDF/DOCX we show a "page 1" mock surface.
-  if (doc.fileType === 'pdf' || doc.fileType === 'docx') {
+  const error = isDocx ? text.error : file.error;
+  if (error) {
     return (
-      <div className="mx-auto max-w-3xl bg-white border border-outline-soft rounded-md shadow-soft p-10 min-h-[640px]">
-        <div className="border-b border-outline-soft pb-4 mb-6">
-          <p className="text-mono text-ink-muted">{doc.detectedTypeLabel.toUpperCase()}</p>
-          <h3 className="text-headline-md text-ink mt-1">{doc.fileName.replace(/\.[^.]+$/, '')}</h3>
-        </div>
-        <div className="space-y-3">
-          <PreviewLine widthClass="w-full" />
-          <PreviewLine widthClass="w-11/12" />
-          <PreviewLine widthClass="w-10/12" />
-          <PreviewLine widthClass="w-full" />
-          <div className="h-3" />
-          <PreviewLine widthClass="w-9/12" />
-          <PreviewLine widthClass="w-full" />
-          <PreviewLine widthClass="w-8/12" />
-          <div className="h-3" />
-          <PreviewLine widthClass="w-full" />
-          <PreviewLine widthClass="w-10/12" />
-          <PreviewLine widthClass="w-9/12" />
-          <PreviewLine widthClass="w-11/12" />
-        </div>
-        <div className="mt-8 flex items-center justify-center">
-          <p className="text-caption italic text-ink-muted">
-            {t('caseMgmt.detail.documents.previewPlaceholder')}
-          </p>
-        </div>
+      <Message icon={<FileX className="h-8 w-8" />}>{t(documentErrorKey(error))}</Message>
+    );
+  }
+  if (isDocx ? text.isLoading : !url) {
+    return (
+      <Message icon={<Loader2 className="h-6 w-6 animate-spin" />}>{t('common.loading')}</Message>
+    );
+  }
+  if (isDocx) {
+    return (
+      <div className="flex-1 overflow-auto p-6">
+        <article className="mx-auto max-w-3xl bg-white border border-outline-soft rounded-md p-10 text-body-lg text-ink whitespace-pre-wrap break-words">
+          {text.data || t('caseMgmt.detail.documents.previewUnsupported')}
+        </article>
       </div>
     );
   }
-
-  // Image
-  if (doc.fileType === 'jpg' || doc.fileType === 'png') {
-    return (
-      <div className="mx-auto max-w-3xl bg-white border border-outline-soft rounded-md shadow-soft p-6 min-h-[640px] flex items-center justify-center">
-        <div className="w-full max-w-md aspect-[3/4] rounded-md bg-gradient-to-br from-surface-container-low to-surface-container border border-outline-soft flex items-center justify-center">
-          <div className="text-center">
-            <FileText className="h-10 w-10 text-ink-muted mx-auto mb-2" />
-            <p className="text-body-md text-ink-muted">{doc.fileName}</p>
-            <p className="text-caption text-ink-muted/70 mt-1">
-              {t('caseMgmt.detail.documents.previewPlaceholder')}
-            </p>
-          </div>
-        </div>
-      </div>
-    );
+  if (doc.fileType === 'pdf') {
+    return <iframe src={url!} title={doc.fileName} className="flex-1 w-full border-0" />;
   }
-
   return (
-    <div className="mx-auto max-w-3xl bg-white border border-outline-soft rounded-md shadow-soft p-10 min-h-[640px] flex items-center justify-center">
-      <p className="text-body-md text-ink-muted">
-        {t('caseMgmt.detail.documents.previewUnsupported')}
-      </p>
+    <div className="flex-1 overflow-auto p-6">
+      <img
+        src={url!}
+        alt={doc.fileName}
+        className="mx-auto max-w-full bg-white border border-outline-soft rounded-md"
+      />
     </div>
   );
 }
 
-function PreviewLine({ widthClass }: { widthClass: string }) {
-  return <div className={cn('h-3 rounded bg-outline-soft/70', widthClass)} />;
+function Message({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-ink-muted">
+      {icon}
+      <p className="text-body-md max-w-sm">{children}</p>
+    </div>
+  );
+}
+
+function useObjectUrl(blob: Blob | undefined): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!blob) return;
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
+  return url;
 }

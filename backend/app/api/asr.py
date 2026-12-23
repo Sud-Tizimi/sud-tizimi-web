@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import io
 
-from fastapi import APIRouter, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..api.schemas.asr import ASRTranscriptionResponse
 from ..config import get_settings
 from ..services.asr_cloud_service import local_asr_health, local_asr_languages, transcribe_audio
+from .deps import get_current_user
 
-router = APIRouter(prefix="/asr", tags=["asr"])
+router = APIRouter(prefix="/asr", tags=["asr"], dependencies=[Depends(get_current_user)])
 
 
 @router.post("/transcribe", response_model=ASRTranscriptionResponse)

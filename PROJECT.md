@@ -390,11 +390,13 @@ In-app уведомления. `kind` ∈ {`case_submitted_to_judge`, `case_retu
 | Login / Register | ✅ | ✅ |
 | Видеть список `/cases` | Только assigned_judge_id = me | Только assistant_id = me |
 | Создать дело (`POST /cases`) | ❌ (403) | ✅ |
-| Редактировать / удалить дело | ❌ | ✅ (только своё) |
+| Редактировать дело | ❌ | ✅ (своё, пока `draft` / `uploaded` / `returned`) |
+| Удалить дело | ❌ | ✅ (своё, пока `draft` / `uploaded`) |
+| Менять документы дела | ✅ (на assigned, кроме `approved`) | ✅ (на своём, кроме `under_review` и `approved`) |
 | Submit дело | ❌ | ✅ (только своё) |
 | Approve / Return дело | ✅ (только assigned) | ❌ |
 | Загрузить документ | ✅ | ✅ |
-| Видеть `/documents?scope=all` | ✅ | ❌ |
+| Видеть `/documents?scope=all` | ✅ (свои загрузки + дела, где он судья) | ❌ |
 | Видеть `/documents?scope=mine` | ✅ | ✅ |
 | SudAI-анализ | ✅ (на assigned) | ✅ (на своём) |
 | Запустить ASR / OCR | ✅ | ✅ |
@@ -444,6 +446,7 @@ In-app уведомления. `kind` ∈ {`case_submitted_to_judge`, `case_retu
 - `password ≥ 8 символов` (валидация в Pydantic).
 - Bcrypt-хеш с дефолтным cost 12.
 - Возвращает `MeResponse{user: UserPublic}` (201).
+- Роль `judge` закрыта (403 `judge_registration_closed`), пока не включены `ALLOW_JUDGE_REGISTRATION=true` на бэке и `judgeRegistration` в `featureFlags.ts`.
 
 ### 8.2. Логин
 `POST /api/auth/login` — OAuth2 form-encoded (`username=email&password=...`).
@@ -571,7 +574,7 @@ async def stop(session_id) -> None
 
 `GET /api/documents?scope=mine|all&case_id=...`:
 - `mine` (default) — только документы, загруженные текущим user.
-- `all` — только для judges.
+- `all` — только для judges: свои загрузки и документы назначенных дел.
 - `case_id` — фильтр по конкретному делу.
 
 ### 10.3. Attach / Detach
@@ -582,7 +585,8 @@ async def stop(session_id) -> None
 
 `document_service.list_documents()`:
 - Ассистент: всегда `uploader_id = me`.
-- Судья: `scope=all` → все; `scope=mine` → свои.
+- Судья: `scope=all` → свои + документы назначенных дел; `scope=mine` → свои.
+- Просмотр, скачивание и анализ: загрузивший, судья и ассистент дела. Остальным — 404.
 - `case_id` фильтр применяется дополнительно.
 
 ### 10.5. Seeded docs vs real docs
@@ -1253,9 +1257,9 @@ curl http://127.0.0.1:8000/api/cases -H "Authorization: Bearer $TOKEN"
 2. **Mobile shell** — отдельный router, скрыт за `mobileShell: false`. Кода пока нет, только заготовки в комментариях.
 3. **`useBackendStt: false`** — CP1 legacy WS-клиент оставлен для переключения, но не используется. В проде — `useBrowserSpeechStt` + `useCloudAsrFinalPass`.
 4. **CP2 stubs** (`app/cp2_stubs/*`) — не импортируются, лежат как reference.
-5. **i18n** — только English ключи. Узбекский/русский — заглушки в presentation/, не в коде приложения.
+5. **i18n** — en / uz / ru, всё в `src/lib/i18n.ts`.
 6. **PaddleOCR** — не установлен по умолчанию (см. `requirements.txt` комментарий). Если нужен — `pip install paddlepaddle paddleocr` отдельно.
-7. **Tests** — pytest не настроен. Юнит-тестов нет; только ручной smoke-test через Swagger + UI.
+7. **Tests** — `python -m unittest discover -s tests -t .` из `backend/`. Тесты с MySQL включаются через `FAYSAL_RUN_DB_INTEGRATION=1`.
 
 ---
 

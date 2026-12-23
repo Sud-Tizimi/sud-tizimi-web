@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 24  # 24 hours
 
+    # Judges see and decide on court cases, so the public sign-up form only
+    # creates assistants unless this is switched on.
+    allow_judge_registration: bool = False
+
     # File storage (Phase B uses this; defined now so the config surface is stable)
     storage_root: str = "uploads"
     max_upload_bytes: int = 25 * 1024 * 1024  # 25 MB

@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next';
-import { Search, HelpCircle, Activity } from 'lucide-react';
+import { Activity, Menu } from 'lucide-react';
 import { IconButton } from '@/components/ui/IconButton';
 import { Badge } from '@/components/ui/Badge';
 import { UserMenu } from './UserMenu';
 import { NotificationsBell } from './NotificationsBell';
+import { useApiReady } from '@/hooks/queries';
 import { cn } from '@/lib/cn';
 
 const LANGS: Array<{ code: 'en' | 'uz' | 'ru'; label: string }> = [
@@ -13,12 +14,12 @@ const LANGS: Array<{ code: 'en' | 'uz' | 'ru'; label: string }> = [
 ];
 
 interface TopBarProps {
-  systemOnline: boolean;
-  uptimeHours: number;
+  onOpenNav: () => void;
 }
 
-export function TopBar({ systemOnline, uptimeHours }: TopBarProps) {
+export function TopBar({ onOpenNav }: TopBarProps) {
   const { t, i18n } = useTranslation();
+  const systemOnline = !useApiReady().isError;
 
   const setLang = (code: 'en' | 'uz' | 'ru') => {
     void i18n.changeLanguage(code);
@@ -27,17 +28,12 @@ export function TopBar({ systemOnline, uptimeHours }: TopBarProps) {
 
   return (
     <header className="h-16 bg-white border-b border-outline-soft px-6 flex items-center gap-4 sticky top-0 z-10">
-      {/* Search — disabled in CP1 (no global search yet) */}
-      <div className="flex-1 max-w-xl relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-muted pointer-events-none" />
-        <input
-          type="search"
-          placeholder={t('common.search') + '…'}
-          className="w-full h-10 pl-9 pr-3 rounded-md border border-outline-soft bg-surface text-body-md text-ink placeholder:text-ink-muted focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/15 transition-colors"
-          aria-label={t('common.search')}
-          disabled
-        />
-      </div>
+      <IconButton
+        icon={<Menu className="h-5 w-5" />}
+        label={t('nav.menu')}
+        className="lg:hidden"
+        onClick={onOpenNav}
+      />
 
       <div className="flex-1" />
 
@@ -49,7 +45,6 @@ export function TopBar({ systemOnline, uptimeHours }: TopBarProps) {
             ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
             : 'bg-error-container border-red-200 text-error',
         )}
-        title={`Uptime ${uptimeHours.toFixed(1)} h`}
       >
         <Activity className="h-4 w-4" />
         <span className="font-medium">{t('system.status')}</span>
@@ -59,7 +54,7 @@ export function TopBar({ systemOnline, uptimeHours }: TopBarProps) {
       </div>
 
       {/* Language switcher */}
-      <div className="hidden md:inline-flex items-center bg-surface-container rounded-md p-0.5">
+      <div className="inline-flex items-center bg-surface-container rounded-md p-0.5">
         {LANGS.map(({ code, label }) => (
           <button
             key={code}
@@ -81,8 +76,6 @@ export function TopBar({ systemOnline, uptimeHours }: TopBarProps) {
       <UserMenu variant="topbar" className="hidden lg:inline-flex" />
 
       <NotificationsBell />
-
-      <IconButton icon={<HelpCircle className="h-5 w-5" />} label="Help" />
     </header>
   );
 }

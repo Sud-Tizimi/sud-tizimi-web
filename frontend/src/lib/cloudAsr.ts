@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiForm } from '@/lib/api';
 import { getUserMediaOrThrow, toMicrophoneIssue } from '@/lib/microphone';
 import type { ASRSegment, ASRTranscriptionResponse } from '@/types/domain';
 import type { FinalTranscriptSegment } from '@/stores/sessionStore';
 import { useSessionStore } from '@/stores/sessionStore';
 
-const API_BASE: string = (import.meta.env.VITE_API_URL as string | undefined) || '';
 const ASR_PROVIDER: string = (import.meta.env.VITE_ASR_PROVIDER as string | undefined) || 'local';
 
 type CloudAsrState = 'idle' | 'recording' | 'processing' | 'done' | 'error';
@@ -157,15 +157,7 @@ export function useCloudAsrRecorder(active: boolean, language: string): CloudAsr
     form.append('diarize', 'true');
 
     try {
-      const response = await fetch(`${API_BASE}/api/asr/transcribe`, {
-        method: 'POST',
-        body: form,
-      });
-      if (!response.ok) {
-        const text = await response.text();
-        throw new Error(text || `asr_failed:${response.status}`);
-      }
-      const data = (await response.json()) as ASRTranscriptionResponse;
+      const data = await apiForm<ASRTranscriptionResponse>('/api/asr/transcribe', form);
       setResult(data);
       useSessionStore.getState().replaceWithFinalSegments(toFinalSegments(data.segments));
       setState('done');

@@ -13,7 +13,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { api, apiForm } from '@/lib/api';
+import { api, apiBlob, apiForm } from '@/lib/api';
 import type {
   ActivityEvent,
   AIAnalysisRecord,
@@ -41,7 +41,11 @@ export const qk = {
   // Phase 27 — SudAI analysis history
   caseAnalysis: (caseId: string) => ['case', caseId, 'ai-analysis'] as const,
   documentAnalysis: (docId: string) => ['document', docId, 'ai-analysis'] as const,
+  documentFile: (docId: string) => ['document', docId, 'file'] as const,
+  documentText: (docId: string) => ['document', docId, 'text'] as const,
   ocrEngine: () => ['ocr', 'engine'] as const,
+  apiReady: () => ['health', 'ready'] as const,
+  asrHealth: () => ['asr', 'health'] as const,
 };
 
 // ---------------------------------------------------------------------------
@@ -514,11 +518,51 @@ export function useDetachDocument() {
   });
 }
 
-/** Trigger a browser download for a document by opening a hidden
- * ``<a download>`` against ``/api/documents/{id}/download`` with the
- * bearer token. We do this client-side so a normal link-click works. */
-export function downloadDocumentHref(id: string): string {
-  return `/api/documents/${id}/download`;
+/** Raw file bytes, for the PDF / image preview. A missing file won't appear on retry. */
+export function useDocumentFile(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: qk.documentFile(id),
+    queryFn: () => apiBlob(`/api/documents/${id}/download`),
+    enabled,
+    retry: false,
+    staleTime: Infinity,
+  });
+}
+
+/** Extracted text of a DOCX file, for the preview. */
+export function useDocumentText(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: qk.documentText(id),
+    queryFn: async () => (await api<{ text: string }>(`/api/documents/${id}/text`)).text,
+    enabled,
+    retry: false,
+    staleTime: Infinity,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Service health
+// ---------------------------------------------------------------------------
+
+const HEALTH_POLL_MS = 60_000;
+
+/** API and database. Errors when either is down. */
+export function useApiReady() {
+  return useQuery({
+    queryKey: qk.apiReady(),
+    queryFn: () => api<{ ready: boolean }>('/api/health/ready'),
+    refetchInterval: HEALTH_POLL_MS,
+  });
+}
+
+/** Speech recognition server. Errors when it is unreachable. */
+export function useAsrHealth() {
+  return useQuery({
+    queryKey: qk.asrHealth(),
+    queryFn: () => api<Record<string, unknown>>('/api/asr/local/health'),
+    refetchInterval: HEALTH_POLL_MS,
+    retry: false,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +654,7 @@ export function useAnalyzeCase() {
       return res;
     },
     onSuccess: (record) => {
+      if (!record.caseId) return;
       qc.invalidateQueries({ queryKey: qk.caseAnalysis(record.caseId) });
       qc.invalidateQueries({ queryKey: qk.case(record.caseId) });
       qc.invalidateQueries({ queryKey: qk.activity(record.caseId) });
@@ -634,6 +679,7 @@ export function useAnalyzeDocument() {
     },
     onSuccess: (record) => {
       qc.invalidateQueries({ queryKey: qk.documentAnalysis(record.documentId ?? '') });
+      if (!record.caseId) return;
       qc.invalidateQueries({ queryKey: qk.caseAnalysis(record.caseId) });
       qc.invalidateQueries({ queryKey: qk.case(record.caseId) });
       qc.invalidateQueries({ queryKey: qk.activity(record.caseId) });

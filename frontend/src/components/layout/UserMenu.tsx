@@ -71,7 +71,7 @@ export function UserMenu({ variant = 'sidebar', className }: Props) {
                 <p className="text-body-md font-medium text-ink truncate">{user.fullName}</p>
                 <p className="text-caption text-ink-muted truncate">{user.email}</p>
                 <p className="text-caption text-ink-muted uppercase tracking-wide mt-1">
-                  {role}
+                  {t(`auth.register.role.${role}`)}
                 </p>
               </div>
               <button
@@ -108,7 +108,7 @@ export function UserMenu({ variant = 'sidebar', className }: Props) {
             <p className="text-caption text-white/60 truncate">{user.court}</p>
           ) : null}
           <p className="text-caption text-white/40 uppercase tracking-wide">
-            {role}
+            {t(`auth.register.role.${role}`)}
           </p>
         </div>
         <ChevronDown className="h-3.5 w-3.5 text-white/50 shrink-0" />

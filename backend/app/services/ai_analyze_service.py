@@ -5,8 +5,8 @@ This is the only layer that knows about both
 (``ai_analyses`` table). The HTTP router in
 ``app.api.ai_analyze`` calls into this module.
 
-* :func:`analyze_document` — analyse a single document. Permission: any
-  user in the case's scope (judge assigned, or owning assistant).
+* :func:`analyze_document` — analyse a single document. Permission: the
+  uploader, or the judge/assistant of the case it is attached to.
 * :func:`analyze_case_documents` — synthesize and analyse all documents as one
   case. Same permission rules.
 * :func:`list_analyses_for_case` / :func:`list_analyses_for_document` —
@@ -33,7 +33,6 @@ from ..core.enums import ActivityType, AIAnalysisStatus, UserRole
 from ..core.storage import resolve_storage_path
 from ..db.models.ai_analysis import AIAnalysis
 from ..db.models.case import Case
-from ..db.models.document import Document
 from ..db.models.user import User
 from ..services.ai_law.case_pipeline import (
     CaseDocumentSource,
@@ -73,18 +72,6 @@ def _assert_can_analyze_case(actor: User, case: Case) -> None:
     raise HTTPException(status_code=403, detail="forbidden")
 
 
-def _assert_can_analyze_document(actor: User, doc: Document, case: Optional[Case]) -> None:
-    """Judges can analyse any document. Assistants only their own uploads, or
-    any doc attached to a case they own."""
-    if actor.role == UserRole.JUDGE:
-        return
-    if doc.uploader_id == actor.id:
-        return
-    if case is not None and case.assistant_id == actor.id:
-        return
-    raise HTTPException(status_code=404, detail="document_not_found")
-
-
 # ---------------------------------------------------------------------------
 # Per-document
 # ---------------------------------------------------------------------------
@@ -94,14 +81,10 @@ async def analyze_document(
     session: AsyncSession, *, actor: User, document_id: str
 ) -> AIAnalysis:
     """Run SudAI on a single document, persist the result, and log activity."""
-    doc = await session.get(Document, document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="document_not_found")
-
-    case: Optional[Case] = None
-    if doc.case_id is not None:
-        case = await case_service.get_case_in_scope(session, doc.case_id, actor)
-    _assert_can_analyze_document(actor, doc, case)
+    doc = await document_service.get_document_in_scope(
+        session, actor=actor, document_id=document_id
+    )
+    case: Optional[Case] = await session.get(Case, doc.case_id) if doc.case_id else None
 
     # Seeded docs have empty storage paths → 410-style error. We treat
     # missing bytes as 404 here, mirroring the download endpoint.
@@ -352,13 +335,9 @@ async def list_analyses_for_document(
     session: AsyncSession, *, actor: User, document_id: str
 ) -> List[AIAnalysisRecord]:
     """Return all analyses for a document, newest first. Permission check first."""
-    doc = await session.get(Document, document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="document_not_found")
-    case: Optional[Case] = None
-    if doc.case_id is not None:
-        case = await case_service.get_case_in_scope(session, doc.case_id, actor)
-    _assert_can_analyze_document(actor, doc, case)
+    await document_service.get_document_in_scope(
+        session, actor=actor, document_id=document_id
+    )
     res = await session.execute(
         select(AIAnalysis)
         .where(AIAnalysis.document_id == document_id)

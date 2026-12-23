@@ -8,6 +8,7 @@ import { Card, CardHeader, CardTitle, CardDescription, Button, Badge, EmptyState
 import { useCases, useDeleteCase, useJudges, useAssistants } from '@/hooks/queries';
 import { useAuth } from '@/hooks/useAuth';
 import { CASE_STATUS_BADGE } from '@/lib/caseStyles';
+import { canDeleteCase, canEditCase } from '@/lib/caseRules';
 import { cn } from '@/lib/cn';
 import type { Case, CaseStatus } from '@/types/domain';
 
@@ -42,11 +43,6 @@ export function Cases() {
     }
     return next;
   }, [cases, filter]);
-
-  // Doc count per case — Phase A doesn't expose /api/cases/{id}/documents
-  // yet. We show the seeded 12 docs distributed as in the mock for the demo;
-  // Phase B will replace this with a real count.
-  const docCount = (caseId: string) => SEEDED_DOC_COUNTS[caseId] ?? 0;
 
   const filterOptions: StatusFilter[] = [
     'all',
@@ -175,7 +171,7 @@ export function Cases() {
                   <CaseRow
                     key={c.id}
                     caseItem={c}
-                    documentsCount={docCount(c.id)}
+                    documentsCount={c.documentsCount ?? 0}
                     role={role}
                     judgeLabel={
                       role === 'assistant' ? judgeName(c.assignedJudgeId) : undefined
@@ -185,14 +181,12 @@ export function Cases() {
                     }
                     onOpen={() => navigate(`/cases/${c.id}`)}
                     onEdit={
-                      role === 'assistant' &&
-                      (c.status === 'draft' || c.status === 'returned') &&
-                      c.assistantId === userId
+                      canEditCase(c, userId)
                         ? () => navigate(`/cases/${c.id}/edit`)
                         : undefined
                     }
                     onDelete={
-                      role === 'assistant' && c.status === 'draft' && c.assistantId === userId
+                      canDeleteCase(c, userId)
                         ? () => {
                             if (window.confirm(t('caseMgmt.list.deleteConfirm'))) {
                               deleteMut.mutate(c.id);
@@ -329,13 +323,3 @@ function CaseRow({
 // Mirrors the CASE_DOCUMENT_IDS distribution from the seed migration, so
 // the dashboard / case-list shows realistic per-case counts. Replaced by a
 // real ``/api/cases/{id}/documents`` call in Phase B.
-const SEEDED_DOC_COUNTS: Record<string, number> = {
-  'case-0241': 5,
-  'case-0239': 1,
-  'case-0235': 1,
-  'case-0231': 2,
-  'case-0228': 1,
-  'case-0224': 2,
-  'case-0219': 1,
-  'case-0214': 0,
-};

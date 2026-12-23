@@ -2,6 +2,7 @@
 
 Each row is one analysis run. Per-document runs have a non-null
 ``document_id``; case-level aggregated runs have a null ``document_id``.
+``case_id`` is null for documents that are not attached to a case.
 
 The full result payload (``AIAnalysisResponse``) is stored as JSON in
 ``result_json`` — convenient to ship to the frontend in one query, and
@@ -39,10 +40,10 @@ class AIAnalysis(Base):
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=gen_ai_analysis_id
     )
-    case_id: Mapped[str] = mapped_column(
+    case_id: Mapped[str | None] = mapped_column(
         String(36),
         ForeignKey("cases.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
     )
     # NULL for case-level aggregated runs.
     document_id: Mapped[str | None] = mapped_column(

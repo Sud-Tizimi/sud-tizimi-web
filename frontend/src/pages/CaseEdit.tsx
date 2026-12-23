@@ -7,6 +7,7 @@ import { Card, CardHeader, CardTitle, CardDescription, Button, EmptyState } from
 import { useCase, useJudges, useUpdateCase } from '@/hooks/queries';
 import { useAuth } from '@/hooks/useAuth';
 import { ApiError } from '@/lib/api';
+import { canEditCase } from '@/lib/caseRules';
 import { cn } from '@/lib/cn';
 
 interface FormState {
@@ -26,7 +27,7 @@ export function CaseEdit() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
-  const { role, user } = useAuth();
+  const { user } = useAuth();
   const { data: caseItem, isLoading, isError } = useCase(id ?? null);
   const { data: judges = [], isLoading: judgesLoading } = useJudges();
   const updateCase = useUpdateCase();
@@ -58,9 +59,7 @@ export function CaseEdit() {
 
   // Permission gate (mirrors the server-side check).
   const me = user?.id ?? '';
-  const isAssistantOwner = role === 'assistant' && caseItem?.assistantId === me;
-  const editableStatus = caseItem?.status === 'draft' || caseItem?.status === 'returned';
-  const isAllowed = isAssistantOwner && editableStatus;
+  const isAllowed = !!caseItem && canEditCase(caseItem, me);
 
   if (isLoading) {
     return (

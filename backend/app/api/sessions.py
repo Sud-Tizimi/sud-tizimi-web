@@ -1,13 +1,16 @@
 """REST endpoints for session lifecycle — start / stop / list / get."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..core.errors import SessionNotFound
 from ..core.ws_protocol import SpeakerSeed
+from .deps import get_current_user
 
-router = APIRouter(prefix="/sessions", tags=["sessions"])
+router = APIRouter(
+    prefix="/sessions", tags=["sessions"], dependencies=[Depends(get_current_user)]
+)
 
 
 class StartSessionRequest(BaseModel):

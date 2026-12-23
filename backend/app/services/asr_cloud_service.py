@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from fastapi import HTTPException, UploadFile
 
 from ..api.schemas.asr import ASRSegment, ASRTranscriptionResponse, ASRWord
 from ..config import Settings
+
+_log = logging.getLogger(__name__)
 
 AUDIO_FORMATS = {
     ".mp3": ("audio/mpeg", "mp3"),
@@ -275,6 +278,16 @@ def _format_duration(value: Any) -> str:
     return "00:00"
 
 
+def _upstream_error(resp: httpx.Response) -> HTTPException:
+    """Report a provider failure as 502.
+
+    Passing the provider's own status through would turn its 401 (bad API key)
+    into "your session expired" and sign the user out.
+    """
+    _log.warning("asr_upstream_error status=%s body=%s", resp.status_code, resp.text[:500])
+    return HTTPException(status_code=502, detail=f"asr_upstream_error:{resp.status_code}")
+
+
 async def transcribe_audio(
     *,
     settings: Settings,
@@ -330,7 +343,7 @@ async def _transcribe_local(
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"local_asr_unavailable:{exc.__class__.__name__}")
     if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text[:500])
+        raise _upstream_error(resp)
     try:
         payload = resp.json()
     except ValueError:
@@ -345,7 +358,7 @@ async def local_asr_health(settings: Settings) -> dict[str, Any]:
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"local_asr_unavailable:{exc.__class__.__name__}")
     if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text[:500])
+        raise _upstream_error(resp)
     try:
         return resp.json()
     except ValueError:
@@ -359,7 +372,7 @@ async def local_asr_languages(settings: Settings) -> dict[str, Any]:
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"local_asr_unavailable:{exc.__class__.__name__}")
     if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text[:500])
+        raise _upstream_error(resp)
     try:
         return resp.json()
     except ValueError:
@@ -417,7 +430,7 @@ async def _transcribe_openrouter(
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"openrouter_unavailable:{exc.__class__.__name__}")
     if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text[:500])
+        raise _upstream_error(resp)
     try:
         content = resp.json()["choices"][0]["message"]["content"]
         data = json.loads(_strip_fences(content))

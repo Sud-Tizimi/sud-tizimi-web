@@ -1,9 +1,9 @@
 """Notification schemas."""
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel, ConfigDict, Field
+
+from .types import UTCDatetime
 
 
 class NotificationResponse(BaseModel):
@@ -12,7 +12,7 @@ class NotificationResponse(BaseModel):
     kind: str
     message_key: str = Field(alias="messageKey")
     read: bool
-    at: datetime
+    at: UTCDatetime
 
     model_config = ConfigDict(populate_by_name=True, from_attributes=True)
 

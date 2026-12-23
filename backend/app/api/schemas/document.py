@@ -1,10 +1,11 @@
 """Document schemas — Phase B."""
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .types import UTCDatetime
 
 
 class DocumentResponse(BaseModel):
@@ -19,13 +20,17 @@ class DocumentResponse(BaseModel):
     detected_type: str = Field(alias="detectedType")
     detected_type_label: str = Field(alias="detectedTypeLabel")
     ai_confidence: int = Field(alias="aiConfidence")
-    uploaded_at: datetime = Field(alias="uploadedAt")
+    uploaded_at: UTCDatetime = Field(alias="uploadedAt")
 
     model_config = ConfigDict(populate_by_name=True, from_attributes=True)
 
 
 class DocumentListResponse(BaseModel):
     documents: list[DocumentResponse]
+
+
+class DocumentTextResponse(BaseModel):
+    text: str
 
 
 class DocumentAttachRequest(BaseModel):

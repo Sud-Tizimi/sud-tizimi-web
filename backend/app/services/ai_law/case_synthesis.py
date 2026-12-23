@@ -115,7 +115,17 @@ _EVENT_MARKERS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-_FACT_MARKERS = tuple(marker for values in _EVENT_MARKERS.values() for marker in values)
+# Sentences carrying the substance of civil, family, labour and tax disputes.
+_DISPUTE_FACT_MARKERS = (
+    "qarz", "qaytar", "undir", "majburiyat", "muddat", "to'lanma",
+    "aliment", "nikoh", "farzand", "ish haqi", "ishdan bo'shat", "ishga tikla", "soliq",
+    "долг", "задолж", "займ", "взыск", "обязательств", "срок",
+    "алимент", "брак", "ребен", "зарплат", "уволен", "восстанов", "налог",
+)
+_FACT_MARKERS = (
+    *(marker for values in _EVENT_MARKERS.values() for marker in values),
+    *_DISPUTE_FACT_MARKERS,
+)
 _STOP_SENTENCE_PREFIXES = ("ilova:", "ilovalar:", "приложение:")
 
 
@@ -166,8 +176,19 @@ def synthesize_case_locally(documents: Sequence[AICaseDocumentInput]) -> AICaseF
         candidate_legal_domains=candidates,
         legal_issues=_legal_issues(primary_domain, grouped_events),
         retrieval_terms=_retrieval_terms(primary_domain, grouped_events),
-        uncertainties=_uncertainties(grouped_events),
+        uncertainties=_uncertainties(primary_domain, documents, grouped_events),
     )
+
+
+_DOMAIN_CONCLUSIONS = {
+    "civil_debt": (
+        "Hujjatlar majmuasida qarz yoki shartnomaviy majburiyatni qaytarish "
+        "masalasi markaziy huquqiy muammo sifatida ko'rinadi."
+    ),
+    "family": "Hujjatlar majmuasida oilaviy munosabatlardan kelib chiqqan nizo markaziy o'rin tutadi.",
+    "labor": "Hujjatlar majmuasida mehnat munosabatlaridan kelib chiqqan nizo markaziy o'rin tutadi.",
+    "tax": "Hujjatlar majmuasida soliq majburiyatlari bilan bog'liq nizo markaziy o'rin tutadi.",
+}
 
 
 def reason_case_locally(
@@ -183,15 +204,12 @@ def reason_case_locally(
             "to'lov, ashyoviy identifikatorlar va tan olishga oid o'zaro bog'liq "
             "dalillar mavjudligini ko'rsatadi."
         )
-    elif primary.domain == "civil_debt":
-        factual_conclusion = (
-            "Hujjatlar majmuasida qarz yoki shartnomaviy majburiyatni qaytarish "
-            "masalasi markaziy huquqiy muammo sifatida ko'rinadi."
-        )
+    elif primary.domain in _DOMAIN_CONCLUSIONS:
+        factual_conclusion = _DOMAIN_CONCLUSIONS[primary.domain]
     else:
         factual_conclusion = (
-            "Hujjatlar bo'yicha faktlar birlashtirildi, biroq huquqiy domainni "
-            "ishonchli aniqlash uchun qo'shimcha tekshiruv kerak."
+            "Hujjatlardagi faktlar birlashtirildi, biroq nizo turini ishonchli "
+            "aniqlash uchun qo'shimcha tekshiruv kerak."
         )
 
     findings = [
@@ -209,8 +227,8 @@ def reason_case_locally(
                 )
             )
         explanation = (
-            f"{factual_conclusion} Huquqiy baholash faqat backend retrieval orqali "
-            "taqdim etilgan ishonchli manbalar bilan cheklangan."
+            f"{factual_conclusion} Huquqiy baholash faqat yuqorida ko'rsatilgan "
+            "qonun moddalariga asoslangan."
         )
         recommendation = AIRecommendation(
             status="xodim tasdiqlashi kerak",
@@ -223,15 +241,15 @@ def reason_case_locally(
             AILegalFinding(
                 kind="insufficient_context",
                 statement=(
-                    f"{primary.domain} domaini bo'yicha ishonchli retrieval manbalari "
-                    "topilmadi; huquqiy kvalifikatsiya avtomatik berilmadi."
+                    "Ushbu nizo turi bo'yicha ishonchli huquqiy manba topilmadi; "
+                    "huquqiy kvalifikatsiya avtomatik berilmadi."
                 ),
                 source_ids=[],
             )
         )
         explanation = (
-            f"{factual_conclusion} Biroq asosiy candidate domain uchun trusted legal "
-            "sources mavjud emas, shu sabab fuqarolik yoki boshqa tasodifiy xulosa berilmadi."
+            f"{factual_conclusion} Biroq bu nizo turi bo'yicha bazada ishonchli huquqiy "
+            "manba yo'q, shu sababli tizim huquqiy xulosa bermadi."
         )
         recommendation = AIRecommendation(
             status="qo'lda tekshirish kerak",
@@ -252,7 +270,9 @@ def reason_case_locally(
 
 
 def _sentences(text: str) -> list[str]:
-    normalized = text.replace("\r", "\n")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    # PDF extraction breaks lines mid-sentence; rejoin those before splitting.
+    normalized = re.sub(r"(?<![.!?:;\n])\n(?=[a-zа-яёўқғҳ0-9])", " ", normalized)
     parts = re.split(r"(?<=[.!?])\s+|\n+", normalized)
     return [" ".join(part.split()) for part in parts if len(" ".join(part.split())) >= 12]
 
@@ -261,11 +281,17 @@ def _select_fact_sentences(sentences: Iterable[str]) -> list[str]:
     selected = []
     for sentence in sentences:
         lowered = _normalize(sentence)
-        if lowered.startswith(_STOP_SENTENCE_PREFIXES):
+        if lowered.startswith(_STOP_SENTENCE_PREFIXES) or _is_title(sentence):
             continue
         if any(marker in lowered for marker in _FACT_MARKERS):
             selected.append(sentence)
     return selected
+
+
+def _is_title(sentence: str) -> bool:
+    """"QARZ SHARTNOMASI № 12" names the document but states no fact."""
+    letters = [char for char in sentence if char.isalpha()]
+    return bool(letters) and sum(char.isupper() for char in letters) > 0.7 * len(letters)
 
 
 def _normalize(value: str) -> str:
@@ -306,27 +332,30 @@ def _build_timeline(
 def _extract_typed_amounts(
     documents: Sequence[AICaseDocumentInput],
 ) -> list[AICaseTypedAmount]:
-    amounts: list[AICaseTypedAmount] = []
-    seen: set[tuple[str, str, str]] = set()
+    amounts: dict[tuple[str, str], AICaseTypedAmount] = {}
     for document in documents:
         for sentence in _sentences(document.text):
             for match in _MONEY_PATTERN.finditer(sentence):
                 amount = " ".join(match.group(0).split())
                 amount_type = _amount_type(sentence)
-                key = (_normalize(amount), amount_type, document.document_id)
-                if key in seen:
-                    continue
-                seen.add(key)
-                amounts.append(
-                    AICaseTypedAmount(
+                key = (_normalize(amount), amount_type)
+                if key not in amounts:
+                    amounts[key] = AICaseTypedAmount(
                         amount=amount,
                         currency="UZS",
                         amount_type=amount_type,
                         context=sentence,
                         document_ids=[document.document_id],
                     )
-                )
-    return amounts
+                elif document.document_id not in amounts[key].document_ids:
+                    amounts[key].document_ids.append(document.document_id)
+    # The same sum repeated without context adds nothing to the explained one.
+    explained = {amount for amount, amount_type in amounts if amount_type != "unknown"}
+    return [
+        item
+        for (amount, amount_type), item in amounts.items()
+        if amount_type != "unknown" or amount not in explained
+    ]
 
 
 def _amount_type(context: str) -> str:
@@ -493,7 +522,9 @@ def _legal_issues(
         return issues
     if primary_domain == "civil_debt":
         return ["qarz yoki shartnomaviy majburiyatni qaytarish"]
-    return ["huquqiy domainni aniqlash"]
+    if primary_domain in _DOMAIN_TERMS:
+        return _DOMAIN_TERMS[primary_domain][:1]
+    return ["nizo turini aniqlash"]
 
 
 def _retrieval_terms(
@@ -509,11 +540,33 @@ def _retrieval_terms(
         return terms
     if primary_domain == "civil_debt":
         return ["qarz shartnomasi", "qarzdorlikni undirish", "majburiyatni bajarish"]
-    return []
+    return _DOMAIN_TERMS.get(primary_domain, [])
 
 
-def _uncertainties(grouped_events: dict[str, list[tuple[str, str]]]) -> list[str]:
+_DOMAIN_TERMS = {
+    "family": ["aliment undirish", "farzand ta'minot", "ota-ona majburiyati"],
+    "labor": ["mehnat shartnoma", "ishga tiklash", "ishdan bo'shatish"],
+    "tax": ["soliq qarzdorlik", "penya", "jarima"],
+}
+
+
+def _uncertainties(
+    primary_domain: str,
+    documents: Sequence[AICaseDocumentInput],
+    grouped_events: dict[str, list[tuple[str, str]]],
+) -> list[str]:
+    """What the reader still has to establish, for the kind of dispute found."""
+    text = _normalize("\n".join(document.text for document in documents))
     uncertainties = []
+    if primary_domain == "civil_debt":
+        if not re.search(r"shartnoma|tilxat|шартнома|тилхат|договор|расписк", text):
+            uncertainties.append("Qarzni tasdiqlovchi shartnoma yoki tilxat aniqlanmadi.")
+        if not re.search(r"\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|muddat|срок", text):
+            uncertainties.append("Qarzni qaytarish muddati aniqlanmadi.")
+    if primary_domain != "criminal_property":
+        if not re.search(r"e'tiroz|tushuntirish|эътироз|тушунтириш|возражен|объяснен", text):
+            uncertainties.append("Javobgarning e'tirozi yoki tushuntirishi topilmadi.")
+        return uncertainties
     if not grouped_events.get("ownership"):
         uncertainties.append("Mulk huquqini tasdiqlovchi dalil aniqlanmadi.")
     if not grouped_events.get("serial"):

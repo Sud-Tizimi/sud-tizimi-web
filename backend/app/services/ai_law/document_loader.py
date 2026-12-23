@@ -137,5 +137,14 @@ def _extract_docx_text(content: bytes) -> Tuple[str, bool, int]:
         return "[DOCX matnini ajratish uchun python-docx paketini o'rnating.]", True, 1
 
     document = Document(BytesIO(content))
-    paragraphs = [p.text for p in document.paragraphs if p.text.strip()]
-    return "\n".join(paragraphs), False, 1
+    lines = []
+    # Walk the body in order: claims and invoices often keep key facts in tables.
+    for block in document.iter_inner_content():
+        if hasattr(block, "rows"):
+            for row in block.rows:
+                # A merged cell is reported once per grid column it spans.
+                cells = list(dict.fromkeys(cell.text.strip() for cell in row.cells))
+                lines.append(" | ".join(cell for cell in cells if cell))
+        else:
+            lines.append(block.text)
+    return "\n".join(line for line in lines if line.strip()), False, 1

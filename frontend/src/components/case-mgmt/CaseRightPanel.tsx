@@ -76,7 +76,7 @@ export function CaseRightPanel({ caseItem, selectedDoc, activity = [] }: Props) 
           <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3">
             <div className="flex items-center gap-2 mb-1">
               <AlertCircle className="h-3.5 w-3.5 text-error" />
-              <p className="text-mono text-error">RETURN REASON</p>
+              <p className="text-mono text-error">{t('caseMgmt.detail.info.returnReason')}</p>
             </div>
             <p className="text-body-md text-ink">{caseItem.returnReason}</p>
           </div>
@@ -220,12 +220,8 @@ function ActivityItem({ evt, isLast }: { evt: ActivityEvent; isLast: boolean }) 
       </div>
       <div className="pb-4 min-w-0 flex-1">
         <p className="text-body-md text-ink">{t(evt.messageKey)}</p>
-        {evt.meta && Object.keys(evt.meta).length > 0 && (
-          <p className="text-caption text-ink-muted">
-            {Object.entries(evt.meta)
-              .map(([k, v]) => `${k}: ${v}`)
-              .join(' · ')}
-          </p>
+        {evt.meta?.fileName && (
+          <p className="text-caption text-ink-muted break-all">{evt.meta.fileName}</p>
         )}
         <div className="flex items-center gap-1.5 mt-1 text-caption text-ink-muted">
           <ActorIcon className="h-3 w-3" />

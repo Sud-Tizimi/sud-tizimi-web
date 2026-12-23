@@ -27,7 +27,11 @@ async def list_my_cases(
     user: User = Depends(get_current_user),
 ) -> CaseListResponse:
     cases = await case_service.list_cases_for_user(session, user)
-    return CaseListResponse(cases=[CaseResponse.model_validate(c) for c in cases])
+    counts = await document_service.count_documents_by_case(session, [c.id for c in cases])
+    items = [CaseResponse.model_validate(c) for c in cases]
+    for item in items:
+        item.documents_count = counts.get(item.id, 0)
+    return CaseListResponse(cases=items)
 
 
 @router.get("/{case_id}", response_model=CaseResponse)

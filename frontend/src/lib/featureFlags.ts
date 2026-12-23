@@ -11,6 +11,9 @@ export const ENABLED_FEATURES = {
   // CP1 — MVP (visible)
   dashboard: true,
   sessions: true, // Live Court Session Monitoring
+  // Offer the judge role on /register. The server enforces it separately
+  // through ALLOW_JUDGE_REGISTRATION, so switch both together.
+  judgeRegistration: false,
   cases: true, // Case list (read-only, no detail page in CP1)
 
   // Case Management & Document Review module (case-management.md)

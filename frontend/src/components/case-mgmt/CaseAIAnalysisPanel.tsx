@@ -166,7 +166,11 @@ function CaseResult({ caseId }: { caseId: string }) {
       ) : latest.status === 'running' || latest.status === 'pending' ? (
         <LoadingRow label={t('aiAnalysis.buttonAnalyzing')} />
       ) : latest.status === 'failed' ? (
-        <ErrorBlock message={latest.errorMessage ?? t('aiAnalysis.errorFailed')} />
+        <ErrorBlock
+          message={latest.errorMessage}
+          onRetry={() => analyzeMut.mutate(caseId)}
+          running={analyzeMut.isPending}
+        />
       ) : latest.result ? (
         <ResultCard record={latest} />
       ) : (
@@ -209,7 +213,11 @@ function DocumentResult({
       ) : latest.status === 'running' || latest.status === 'pending' ? (
         <LoadingRow label={t('aiAnalysis.buttonAnalyzing')} />
       ) : latest.status === 'failed' ? (
-        <ErrorBlock message={latest.errorMessage ?? t('aiAnalysis.errorFailed')} />
+        <ErrorBlock
+          message={latest.errorMessage}
+          onRetry={() => analyzeMut.mutate({ documentId, caseId })}
+          running={analyzeMut.isPending}
+        />
       ) : latest.result ? (
         <ResultCard record={latest} />
       ) : (
@@ -597,14 +605,32 @@ function EmptyState({ onRun, running }: { onRun: () => void; running: boolean })
   );
 }
 
-function ErrorBlock({ message }: { message: string }) {
+const NO_TEXT_ERRORS = ['document_text_is_empty', 'ocr_text_is_empty'];
+
+function ErrorBlock({
+  message,
+  onRetry,
+  running,
+}: {
+  message: string | null | undefined;
+  onRetry: () => void;
+  running: boolean;
+}) {
   const { t } = useTranslation();
+  const key =
+    message === 'all_documents_failed'
+      ? 'documents.errors.noFile'
+      : message && NO_TEXT_ERRORS.includes(message)
+        ? 'aiAnalysis.errorNoText'
+        : 'aiAnalysis.errorFailed';
   return (
     <div className="rounded-md border border-red-200 bg-red-50 p-3 flex items-start gap-2">
       <AlertCircle className="h-3.5 w-3.5 text-error mt-0.5 shrink-0" />
       <div>
-        <p className="text-body-md text-error font-medium">{t('aiAnalysis.errorFailed')}</p>
-        <p className="text-caption text-error/80 mt-0.5">{message}</p>
+        <p className="text-body-md text-error font-medium mb-2">{t(key)}</p>
+        <Button size="sm" variant="secondary" onClick={onRetry} disabled={running}>
+          {running ? t('aiAnalysis.buttonAnalyzing') : t('aiAnalysis.emptyAction')}
+        </Button>
       </div>
     </div>
   );

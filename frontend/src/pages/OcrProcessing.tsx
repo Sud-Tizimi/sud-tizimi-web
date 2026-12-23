@@ -270,11 +270,12 @@ export function OcrProcessing() {
                     : t('ocr.empty.body')}
                 </CardDescription>
               </div>
-              <div className="flex gap-2">
-                <Button variant="secondary" leftIcon={<Copy className="h-4 w-4" />} disabled={!combinedText} onClick={copyText}>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" leftIcon={<Copy className="h-4 w-4" />} disabled={!combinedText} onClick={copyText}>
                   {copied ? t('ocr.result.copied') : t('ocr.result.copy')}
                 </Button>
                 <Button
+                  size="sm"
                   variant="secondary"
                   leftIcon={<Download className="h-4 w-4" />}
                   disabled={!combinedText}

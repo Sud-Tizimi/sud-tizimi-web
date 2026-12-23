@@ -53,10 +53,12 @@ async def register(
     payload: RegisterRequest, session: AsyncSession = Depends(get_db)
 ) -> MeResponse:
     """Create a new account. Email must be unique; password ≥ 8 chars."""
+    role = UserRole(payload.role)
+    if role == UserRole.JUDGE and not get_settings().allow_judge_registration:
+        raise HTTPException(status_code=403, detail="judge_registration_closed")
     existing = await auth_service.get_user_by_email(session, payload.email)
     if existing is not None:
         raise HTTPException(status_code=409, detail="email_taken")
-    role = UserRole(payload.role)
     user = await auth_service.register_user(
         session,
         email=payload.email,

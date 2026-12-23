@@ -9,8 +9,8 @@ from .user import UserPublic
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
-    full_name: str = Field(min_length=1, max_length=255)
-    # The frontend sends ``role``; we accept either via populate_by_name.
+    # The wire format is camelCase; snake_case stays accepted.
+    full_name: str = Field(alias="fullName", min_length=1, max_length=255)
     role: str = Field(pattern="^(judge|assistant)$")
     court: str | None = Field(default=None, max_length=255)
 

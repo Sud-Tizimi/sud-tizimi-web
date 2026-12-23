@@ -1,10 +1,11 @@
 """Case CRUD + workflow schemas."""
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .types import UTCDatetime
 
 
 class CaseResponse(BaseModel):
@@ -16,8 +17,10 @@ class CaseResponse(BaseModel):
     assigned_judge_id: str = Field(alias="assignedJudgeId")
     assistant_id: str = Field(alias="assistantId")
     return_reason: str | None = Field(default=None, alias="returnReason")
-    created_at: datetime = Field(alias="createdAt")
-    updated_at: datetime = Field(alias="updatedAt")
+    # Filled only by the list endpoint.
+    documents_count: int | None = Field(default=None, alias="documentsCount")
+    created_at: UTCDatetime = Field(alias="createdAt")
+    updated_at: UTCDatetime = Field(alias="updatedAt")
 
     model_config = ConfigDict(populate_by_name=True, from_attributes=True)
 

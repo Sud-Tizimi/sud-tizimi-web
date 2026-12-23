@@ -19,6 +19,7 @@ from .schemas.document import (
     DocumentAttachRequest,
     DocumentListResponse,
     DocumentResponse,
+    DocumentTextResponse,
 )
 from ..services import document_service
 
@@ -53,7 +54,7 @@ async def list_mine(
     user: User = Depends(get_current_user),
 ) -> DocumentListResponse:
     """List documents. ``scope=mine`` (default) returns only the current
-    user's uploads; ``scope=all`` returns every document (judges only).
+    user's uploads; ``scope=all`` adds documents of assigned cases (judges only).
     Optionally pass ``caseId=…`` to scope to one case.
     """
     docs = await document_service.list_documents(
@@ -69,14 +70,9 @@ async def get_one(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> DocumentResponse:
-    from ..db.models.document import Document
-    doc = await session.get(Document, document_id)
-    if doc is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="document_not_found")
-    if user.role.value != "judge" and doc.uploader_id != user.id:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="document_not_found")
+    doc = await document_service.get_document_in_scope(
+        session, actor=user, document_id=document_id
+    )
     shaped = (await document_service.shape_for_response(session, [doc]))[0]
     return DocumentResponse.model_validate(shaped)
 
@@ -97,6 +93,20 @@ async def download(
         path=str(path),
         media_type=_content_type_for(doc.file_type),
         filename=doc.file_name,
+    )
+
+
+@router.get("/{document_id}/text", response_model=DocumentTextResponse)
+async def text(
+    document_id: str,
+    session: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> DocumentTextResponse:
+    """Plain text of a DOCX file, for the in-app preview (browsers can't render DOCX)."""
+    return DocumentTextResponse(
+        text=await document_service.get_docx_text(
+            session, actor=user, document_id=document_id
+        )
     )
 
 

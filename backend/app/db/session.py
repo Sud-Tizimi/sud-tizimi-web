@@ -32,6 +32,8 @@ def init_engine(database_url: str) -> AsyncEngine:
     engine = create_async_engine(
         database_url,
         pool_recycle=1800,
+        # Make server defaults (NOW()) match the UTC values the app writes.
+        connect_args={"init_command": "SET time_zone = '+00:00'"},
         future=True,
     )
     AsyncSessionLocal = async_sessionmaker(

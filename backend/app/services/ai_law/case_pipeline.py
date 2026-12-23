@@ -28,7 +28,7 @@ from app.api.schemas.ai_analysis import (
 )
 from app.config import get_settings
 from app.core.enums import CaseLegalCategory, ProcedureType
-from app.services.ai_law.anonymizer import anonymize
+from app.services.ai_law.anonymizer import Anonymizer
 from app.services.ai_law.document_loader import (
     DocumentExtractionError,
     extract_text_for_analysis,
@@ -78,9 +78,10 @@ async def analyze_case_documents(
     """Run factual synthesis and legal reasoning over all usable documents."""
     prepared: list[_PreparedDocument] = []
     failures: list[dict[str, str]] = []
-    for document in documents:
+    anonymizer = Anonymizer()
+    for index, document in enumerate(documents, start=1):
         try:
-            prepared.append(await _prepare_document(document))
+            prepared.append(await _prepare_document(document, index, anonymizer))
         except DocumentExtractionError as exc:
             failures.append(
                 {"documentId": document.document_id, "error": _safe_extraction_error(exc)}
@@ -136,7 +137,9 @@ async def analyze_case_documents(
     return CasePipelineResult(response=response, sub_failures=failures)
 
 
-async def _prepare_document(document: CaseDocumentSource) -> _PreparedDocument:
+async def _prepare_document(
+    document: CaseDocumentSource, index: int, anonymizer: Anonymizer
+) -> _PreparedDocument:
     async with aiofiles.open(document.file_path, "rb") as file_handle:
         content = await file_handle.read()
     extracted = await extract_text_for_analysis(
@@ -144,11 +147,12 @@ async def _prepare_document(document: CaseDocumentSource) -> _PreparedDocument:
         document.file_path,
         document.filename,
     )
-    anonymized_text, entities = anonymize(extracted.text)
+    anonymized_text, entities = anonymizer.anonymize(extracted.text)
     return _PreparedDocument(
         provider_input=AICaseDocumentInput(
             document_id=document.document_id,
-            filename=document.filename,
+            # File names routinely contain people's names; never send them out.
+            filename=f"document-{index}{Path(document.filename).suffix.lower()}",
             text=anonymized_text,
         ),
         pages=extracted.pages,

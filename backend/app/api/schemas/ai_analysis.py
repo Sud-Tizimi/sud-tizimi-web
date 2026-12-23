@@ -12,11 +12,11 @@ HTTP router returns to the frontend; the heavy AI result lives inside
 """
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.api.schemas.types import UTCDatetime
 from app.core.enums import (
     AnonymizationLabel,
     CaseLegalCategory,
@@ -330,12 +330,12 @@ class AIAnalysisRecord(BaseModel):
     """
 
     id: str
-    caseId: str
+    caseId: Optional[str] = None
     documentId: Optional[str] = None
     status: str
     provider: str
-    startedAt: datetime
-    finishedAt: Optional[datetime] = None
+    startedAt: UTCDatetime
+    finishedAt: Optional[UTCDatetime] = None
     errorMessage: Optional[str] = None
     result: Optional[dict[str, Any]] = None
 

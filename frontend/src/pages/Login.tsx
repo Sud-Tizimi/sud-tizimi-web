@@ -11,7 +11,8 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Card, CardHeader, CardTitle, CardDescription, Button, Badge } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
-import { ApiError } from '@/lib/api';
+import { apiForm, ApiError } from '@/lib/api';
+import type { LoginResponse } from '@/types/domain';
 
 export function Login() {
   const { t } = useTranslation();
@@ -33,26 +34,7 @@ export function Login() {
       const form = new FormData();
       form.append('username', email);
       form.append('password', password);
-      const r = await fetch('/api/auth/login', {
-        method: 'POST',
-        body: form,
-      });
-      if (!r.ok) {
-        // Try to extract a stable error code from the JSON body.
-        let code = 'invalid_credentials';
-        try {
-          const parsed = (await r.json()) as { detail?: string };
-          if (parsed && typeof parsed.detail === 'string') code = parsed.detail;
-        } catch {
-          /* keep default */
-        }
-        throw new ApiError(r.status, code);
-      }
-      const data = (await r.json()) as {
-        accessToken: string;
-        tokenType: string;
-        user: import('@/types/domain').UserPublic;
-      };
+      const data = await apiForm<LoginResponse>('/api/auth/login', form);
       setSession(data.accessToken, data.user);
       const next = params.get('next');
       navigate(next ? decodeURIComponent(next) : '/dashboard', { replace: true });

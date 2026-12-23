@@ -15,7 +15,6 @@ then subtracts penalties for amendments and expired docs.
 from __future__ import annotations
 
 import math
-import os
 import re
 import logging
 import sqlite3
@@ -24,11 +23,9 @@ from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
 from app.api.schemas.ai_analysis import AICaseFactualSynthesis, AIMatchedSource
+from app.config import get_settings
 
 _log = logging.getLogger(__name__)
-
-# Default to no SQLite corpus. Set ``LEXUZ_DB_PATH`` to enable lexuz retrieval.
-DEFAULT_LEXUZ_DB_PATH: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -254,7 +251,7 @@ def _contains_phrase(text: str, phrase: str) -> bool:
 def _retrieve_from_lexuz(
     query: str, limit: int, category_hint: Optional[str]
 ) -> List[AIMatchedSource]:
-    env_path = os.getenv("LEXUZ_DB_PATH", DEFAULT_LEXUZ_DB_PATH)
+    env_path = get_settings().lexuz_db_path
     if not env_path:
         return []
     db_path = Path(env_path)
