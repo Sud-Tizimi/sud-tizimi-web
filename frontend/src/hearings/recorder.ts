@@ -2,7 +2,6 @@ import { ApiError } from '@/api/client';
 import type { Segment, Transcript } from '@/api/types';
 import { toSeconds } from '@/lib/text';
 
-const PIECE_MS = 30_000;
 const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
 
 export interface Piece {
@@ -36,7 +35,7 @@ function record(stream: MediaStream) {
 
 /**
  * Records a hearing. One recorder keeps the whole audio; a second one is
- * restarted every 30 seconds, because only a finished file can be recognised.
+ * restarted every ``pieceMs``, because only a finished file can be recognised.
  */
 export class HearingRecorder {
   private whole: ReturnType<typeof record>;
@@ -48,19 +47,19 @@ export class HearingRecorder {
   private analyser = this.context.createAnalyser();
   private samples = new Uint8Array(128);
 
-  private constructor(private stream: MediaStream, private onPiece: (piece: Piece) => void) {
+  private constructor(private stream: MediaStream, pieceMs: number, private onPiece: (piece: Piece) => void) {
     this.analyser.fftSize = 256;
     this.context.createMediaStreamSource(stream).connect(this.analyser);
     this.whole = record(stream);
     this.piece = record(stream);
-    this.timer = window.setInterval(() => void this.cut(true), PIECE_MS);
+    this.timer = window.setInterval(() => void this.cut(true), pieceMs);
   }
 
-  static async start(onPiece: (piece: Piece) => void): Promise<HearingRecorder> {
+  static async start(pieceMs: number, onPiece: (piece: Piece) => void): Promise<HearingRecorder> {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       throw new DOMException('', 'NotSupportedError');
     }
-    return new HearingRecorder(await navigator.mediaDevices.getUserMedia({ audio: true }), onPiece);
+    return new HearingRecorder(await navigator.mediaDevices.getUserMedia({ audio: true }), pieceMs, onPiece);
   }
 
   get seconds(): number {
@@ -107,6 +106,7 @@ export function shift(transcript: Transcript, offset: number): Segment[] {
     ...s,
     start: move(s.start),
     end: move(s.end),
+    overlap: s.overlap && move(s.overlap),
     words: s.words.map((w) => ({ ...w, start: move(w.start), end: move(w.end) })),
   }));
 }

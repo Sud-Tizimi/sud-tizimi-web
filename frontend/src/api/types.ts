@@ -130,6 +130,7 @@ export interface Word {
   start: string;
   end: string;
   confidence: number;
+  overlap?: boolean;
 }
 
 export interface Segment {
@@ -139,6 +140,8 @@ export interface Segment {
   end: string;
   text: string;
   words: Word[];
+  /** When someone else starts talking over this phrase, until a person has checked it. */
+  overlap?: string | null;
 }
 
 export interface Transcript {

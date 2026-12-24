@@ -184,12 +184,14 @@ export interface TranscribeInput {
   provider: string;
   language: string;
   speakers?: string;
+  /** Off for short live pieces: voices can only be compared across a whole recording. */
+  diarize: boolean;
 }
 
-export const transcribe = ({ audio, provider, language, speakers }: TranscribeInput) =>
+export const transcribe = ({ audio, provider, language, speakers, diarize }: TranscribeInput) =>
   api<Transcript>('/api/asr/transcribe', {
     method: 'POST',
-    body: formOf({ audio, provider, language, speakers, diarize: 'true' }),
+    body: formOf({ audio, provider, language, speakers, diarize: String(diarize) }),
   });
 
 export const recognize = async (file: File, lang: string): Promise<OcrPage[]> =>

@@ -13,13 +13,16 @@ import { TranscriptView } from './TranscriptView';
 
 type Mode = 'live' | 'file';
 type Provider = 'local' | 'openrouter' | 'aistudio';
-const LANGUAGES = ['Uzbek', 'Russian', 'English'];
+const LANGUAGES = ['Uzbek', 'UzbekCyrillic', 'Russian', 'English'];
+/** The local model reads faster than people speak; cloud ones are paid per request. */
+const PIECE_SECONDS: Record<Provider, number> = { local: 8, openrouter: 30, aistudio: 30 };
 
 export function Hearings() {
   const { t, i18n } = useTranslation();
   const services = useServices().data;
   const [mode, setMode] = useState<Mode>('live');
   const [language, setLanguage] = useState(i18n.language === 'ru' ? 'Russian' : 'Uzbek');
+  const [people, setPeople] = useState('');
   const [chosen, setChosen] = useState<Provider | null>(null);
   // Prefer the court's own server; use a cloud one only when it is down.
   const provider: Provider = chosen ?? (services && !services.speech ? 'openrouter' : 'local');
@@ -33,19 +36,22 @@ export function Hearings() {
   const [saved, setSaved] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const settings = useRef({ provider, language });
-  settings.current = { provider, language };
+  const settings = useRef({ provider, language, speakers: people });
+  settings.current = { provider, language, speakers: people };
+  const whole = useRef(false); // the full recording has been read, late pieces are old news
   const active = useRef<HearingRecorder | null>(null);
   useEffect(() => () => active.current?.release(), []);
 
   const recognise = useCallback(async ({ file, offset }: Piece, replace = false) => {
     setPending((n) => n + 1);
     try {
-      const found = shift(await transcribe({ audio: file, ...settings.current }), offset).map((s) => ({
+      const found = shift(await transcribe({ audio: file, diarize: replace || settings.current.provider !== 'local', ...settings.current }), offset).map((s) => ({
         ...s,
         // Services answer "Speaker 2" or "SPEAKER_01"; show the reader's own language.
         speaker: s.speaker.replace(/^speaker[ _-]*0*(\d+)$/i, (_, n: string) => t('transcript.speaker', { n })),
       }));
+      if (replace) whole.current = true;
+      else if (whole.current) return;
       // Pieces may come back out of order.
       setSegments((all) => (replace ? found : [...all, ...found].sort((a, b) => Number(a.start) - Number(b.start))));
       if (found.length) setSaved(false);
@@ -59,6 +65,7 @@ export function Hearings() {
   }, [t]);
 
   const reset = () => {
+    whole.current = false;
     setSegments([]);
     setMissed(0);
     setError(null);
@@ -69,7 +76,7 @@ export function Hearings() {
     reset();
     setStarting(true);
     try {
-      const next = await HearingRecorder.start((piece) => void recognise(piece));
+      const next = await HearingRecorder.start(PIECE_SECONDS[provider] * 1000, (piece) => void recognise(piece));
       active.current = next;
       setRecorder(next);
     } catch (e) {
@@ -82,7 +89,10 @@ export function Hearings() {
     if (!recorder) return;
     setRecorder(null);
     active.current = null;
-    setAudio(await recorder.stop());
+    const file = await recorder.stop();
+    setAudio(file);
+    // Pieces cut words in half. Reading it all again takes the local model seconds.
+    if (provider === 'local') void recognise({ file, offset: 0 }, true);
   };
   const readFile = (file: File) => {
     reset();
@@ -105,7 +115,7 @@ export function Hearings() {
       <header className={`band stage ${recorder ? 'live' : ''}`}>
         <div className="stage-text">
           <h1>{recorder ? <Timer recorder={recorder} /> : t('hearing.title')}</h1>
-          <p>{t(recorder ? 'hearing.liveHint' : 'hearing.hint')}</p>
+          <p>{t(recorder ? 'hearing.liveHint' : 'hearing.hint', { n: PIECE_SECONDS[provider] })}</p>
           {mode === 'live' && (
             <div className="row">
               {recorder ? (
@@ -125,6 +135,12 @@ export function Hearings() {
           <Field label={t('hearing.language')}>
             <select className="input small" value={language} disabled={busy} onChange={(e) => setLanguage(e.target.value)}>
               {LANGUAGES.map((l) => <option key={l} value={l}>{t(`speech.${l}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('hearing.people')}>
+            <select className="input small" value={people} disabled={busy} onChange={(e) => setPeople(e.target.value)}>
+              <option value="">{t('hearing.peopleAuto')}</option>
+              {[2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n}>{n}</option>)}
             </select>
           </Field>
           <Field label={t('hearing.provider')}>
@@ -152,12 +168,12 @@ export function Hearings() {
             busy={busy}
             onChange={(next) => { setSegments(next); setSaved(false); }}
             onSaved={() => setSaved(true)}
-            onUnify={mode === 'live' && audio ? () => { setMissed(0); void recognise({ file: audio, offset: 0 }, true); } : undefined}
+            onUnify={audio ? () => { setMissed(0); void recognise({ file: audio, offset: 0 }, true); } : undefined}
             onClear={reset}
           />
         ) : (
           mode === 'live' && !error && pending === 0 && (
-            <p className="hint"><AudioLines size={22} />{t(recorder ? 'hearing.firstWords' : 'hearing.howItWorks')}</p>
+            <p className="hint"><AudioLines size={22} />{t(recorder ? 'hearing.firstWords' : 'hearing.howItWorks', { n: PIECE_SECONDS[provider] })}</p>
           )
         )}
       </div>

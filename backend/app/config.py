@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     asr_openrouter_model: str = "google/gemini-2.5-flash"
     asr_aistudio_model: str = "gemini-2.5-pro"
     asr_timeout_s: float = 600.0
-    local_asr_base_url: str = "https://asr.bot-dev.uz"
+    local_asr_base_url: str = "http://127.0.0.1:8099"  # speech/run.sh
     gemini_api_key: str = ""
 
     # ----- Phase A additions -----

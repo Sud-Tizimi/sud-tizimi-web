@@ -46,6 +46,7 @@ class ExportSegment(BaseModel):
     speaker: str
     time: str = ""
     text: str
+    overlap: bool = False
 
 
 class ExportDocxRequest(BaseModel):
@@ -87,6 +88,11 @@ async def export_docx(payload: ExportDocxRequest) -> Response:
             time_run.italic = True
             time_run.font.size = Pt(9)
             time_run.font.color.rgb = RGBColor(0x46, 0x45, 0x55)
+        if segment.overlap:
+            note = head.add_run("   (bir vaqtda gapirilgan, yozuvni tinglang)")
+            note.italic = True
+            note.font.size = Pt(9)
+            note.font.color.rgb = RGBColor(0x8A, 0x4B, 0x10)
         doc.add_paragraph(segment.text)
 
     buf = io.BytesIO()

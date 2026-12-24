@@ -72,7 +72,7 @@
 .wrap { max-width: 1240px; padding: 0 40px; }
 
 @media (max-width: 1000px) {
-  .app, .app.narrow { --rail: 304px; grid-template-columns: minmax(0, 1fr); }
+  .app, .app.narrow { --rail: 304px; grid-template: auto 1fr / minmax(0, 1fr); }
   .topbar { display: flex; align-items: center; gap: 6px; height: 60px; padding: 0 10px; background: var(--lapis); color: var(--on-lapis); position: sticky; top: 0; z-index: 300; --focus: var(--ai-hot); }
   .topbar a { display: flex; align-items: center; gap: 10px; font: 600 17px/1 var(--head); } .topbar .mark { width: 30px; } .topbar .icon-btn { color: var(--on-lapis); }
   .rail { position: fixed; z-index: 600; left: 0; width: min(304px, 88%); transform: translateX(-102%); visibility: hidden; transition: transform 240ms var(--out), visibility 0s 240ms; }

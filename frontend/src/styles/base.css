@@ -91,6 +91,7 @@ time, .num { font-variant-numeric: tabular-nums; }
 .btn.bad { background: var(--bad); color: var(--card); }
 .btn.small { height: 36px; padding: 0 14px; font-size: 15px; border-radius: 10px; }
 .btn:disabled { background: var(--well); color: var(--ink-3); }
+.btn.quiet:disabled { background: none; }
 .icon-btn { position: relative; width: 40px; height: 40px; border-radius: 10px; display: inline-grid; place-items: center; flex-shrink: 0; color: var(--ink-2); transition: background-color 140ms, color 140ms, transform 140ms var(--out); }
 .icon-btn:active:not(:disabled) { transform: scale(0.94); }
 .icon-btn:disabled { color: var(--edge); }

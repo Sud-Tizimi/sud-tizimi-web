@@ -4,3 +4,6 @@ Faysal-AI/
 .DS_Store
 *.tsbuildinfo
 presentation/
+speech/engine/
+speech/.venv/
+__pycache__/

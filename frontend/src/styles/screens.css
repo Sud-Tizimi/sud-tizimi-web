@@ -60,8 +60,10 @@
 .hint { display: flex; gap: 14px; padding: 28px 0; color: var(--ink-2); max-width: 66ch; } .hint svg { color: var(--ai); }
 .working { display: flex; align-items: center; gap: 10px; padding: 14px 0; color: var(--ai); font-weight: 550; }
 .transcript h2, .scan h2 { font-size: 21px; min-width: 0; }
+.transcript .phrase { display: grid; gap: 8px; justify-items: start; } .transcript .phrase .input { width: 100%; } .transcript .phrase select { max-width: 260px; }
 .transcript textarea { min-height: 78px; field-sizing: content; }
 .transcript audio { width: 100%; height: 42px; margin: 8px 0; }
+.transcript .note { margin: 12px 0; align-items: center; } .transcript .note svg { margin: 0; }
 .transcript .note.ok { background: var(--ai-wash); color: var(--ai); align-items: center; }
 .speakers { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; padding: 8px 0 16px; }
 .transcript li { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 20px; padding: 16px 12px; margin: 0 -12px; border-top: 1px solid var(--rule); transition: background-color 200ms; }
@@ -70,11 +72,12 @@
 .transcript li button { color: var(--ink-3); font-size: 15px; border-radius: 5px; }
 .transcript li p { font-size: 17px; line-height: 1.65; max-width: 72ch; }
 .transcript li p span span { cursor: pointer; border-radius: 3px; }
+.transcript li .overlap { grid-column: -2; max-width: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: -12px; font-size: 15px; color: var(--warn); } .transcript .overlap span { flex: 1 1 calc(100% - 30px); } .transcript .overlap .btn { color: var(--warn); } .transcript .overlap .btn:first-of-type { margin-left: -12px; }
 .transcript .unsure { background: var(--warn-wash); box-shadow: inset 0 -2px 0 var(--doubt); }
 @media (hover: hover) { .transcript li button:hover:not(:disabled) { color: var(--ink); text-decoration: underline; } .transcript li p span span:hover { background: var(--ai-wash); } }
 .scan article { white-space: pre-wrap; overflow-wrap: break-word; font-size: 17px; line-height: 1.75; max-width: 74ch; padding: 28px 32px; margin-top: 12px; border-radius: 16px; background: var(--card); box-shadow: 0 0 0 1px var(--rule); }
 
 @media (max-width: 1000px) {
   .stage { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 28px 18px; min-height: 0; } .stage h1 { font-size: 28px; } .stage.live h1 { font-size: 54px; } .wave { height: 72px; }
-  .transcript li { grid-template-columns: minmax(0, 1fr); gap: 4px; } .transcript li > div { display: flex; gap: 10px; align-items: baseline; } .scan article { padding: 20px; }
+  .transcript li { grid-template-columns: minmax(0, 1fr); gap: 4px; } .transcript li .overlap { margin-top: 4px; } .transcript li > div { display: flex; gap: 10px; align-items: baseline; } .scan article { padding: 20px; }
 }

@@ -125,6 +125,7 @@ def _normalize_response(
                 start=str(w.get("start", "00:00.000")),
                 end=str(w.get("end", "00:00.000")),
                 confidence=float(w.get("confidence", 1.0) or 1.0),
+                overlap=bool(w.get("overlap")),
             )
             for w in raw_seg.get("words", [])
             if str(w.get("word", "")).strip()
@@ -142,6 +143,7 @@ def _normalize_response(
                 end=end,
                 text=text,
                 words=words,
+                overlap=raw_seg.get("overlap"),
             )
         )
 
@@ -217,18 +219,20 @@ def _normalize_local_response(
             normalized_segments.append(
                 {
                     "id": idx + 1,
-                    "speaker": "Speaker 1",
+                    "speaker": str(seg.get("speaker") or "Speaker 1"),
+                    "overlap": _format_ts(seg["overlap"]) if seg.get("overlap") is not None else None,
                     "start": _format_ts(start),
                     "end": _format_ts(end),
                     "text": text,
                     "words": [
                         {
-                            "word": token,
-                            "start": _format_ts(start),
-                            "end": _format_ts(end),
-                            "confidence": 1.0,
+                            "word": word["text"],
+                            "start": _format_ts(float(word["start"])),
+                            "end": _format_ts(float(word["end"])),
+                            "overlap": word.get("overlap"),
                         }
-                        for token in text.split()
+                        for word in seg.get("words")
+                        or [{"text": token, "start": start, "end": end} for token in text.split()]
                     ],
                 }
             )
@@ -302,7 +306,7 @@ async def transcribe_audio(
     if not raw:
         raise HTTPException(status_code=400, detail="audio_empty")
     if selected == "local":
-        return await _transcribe_local(settings, audio.filename or "audio.webm", raw, language, diarize)
+        return await _transcribe_local(settings, audio.filename or "audio.webm", raw, language, num_speakers, diarize)
     if selected == "openrouter":
         return await _transcribe_openrouter(settings, audio.filename or "audio.webm", raw, language, num_speakers)
     if selected == "aistudio":
@@ -323,6 +327,7 @@ async def _transcribe_local(
     filename: str,
     raw: bytes,
     language: str | None,
+    num_speakers: int | None,
     diarize: bool,
 ) -> ASRTranscriptionResponse:
     t0 = time.perf_counter()
@@ -333,6 +338,8 @@ async def _transcribe_local(
         "return_timestamps": "true",
         "diarize": "true" if diarize else "false",
     }
+    if num_speakers:
+        data["speakers"] = str(num_speakers)
     try:
         async with httpx.AsyncClient(timeout=settings.asr_timeout_s) as client:
             resp = await client.post(
@@ -342,6 +349,8 @@ async def _transcribe_local(
             )
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"local_asr_unavailable:{exc.__class__.__name__}")
+    if resp.status_code == 422:
+        raise HTTPException(status_code=422, detail="file_unreadable")
     if resp.status_code >= 400:
         raise _upstream_error(resp)
     try:

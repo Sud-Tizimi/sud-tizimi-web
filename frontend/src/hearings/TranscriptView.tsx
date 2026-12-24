@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FolderInput, Pencil, Trash2, Users } from 'lucide-react';
+import { Check, Download, FolderInput, MessagesSquare, Pencil, Play, Trash2, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
@@ -30,7 +30,7 @@ const textOf = (s: Segment) => s.text || s.words.map((w) => w.word).join(' ');
 const makeDocx = async (segments: Segment[]) => {
   const blob = await apiBlob('/api/asr/export/docx', {
     method: 'POST',
-    body: { segments: segments.map((s) => ({ speaker: s.speaker, time: clock(toSeconds(s.start)), text: textOf(s) })), meta: {} },
+    body: { segments: segments.map((s) => ({ speaker: s.speaker, time: clock(toSeconds(s.start)), text: textOf(s), overlap: !!s.overlap })), meta: {} },
   });
   const day = new Date().toLocaleDateString('sv');
   return new File([blob], `Majlis_bayonnomasi_${day}.docx`, { type: blob.type });
@@ -42,6 +42,7 @@ export function TranscriptView({ segments, audio, busy, onChange, onSaved, onUni
   const [saving, setSaving] = useState(false);
   const [filed, setFiled] = useState<Doc | null>(null);
   const player = useRef<HTMLAudioElement>(null);
+  const list = useRef<HTMLOListElement>(null);
   const [url, setUrl] = useState<string>();
   const [now, setNow] = useState(-1);
 
@@ -53,6 +54,13 @@ export function TranscriptView({ segments, audio, busy, onChange, onSaved, onUni
   }, [audio]);
 
   const speakers = useMemo(() => [...new Set(segments.map((s) => s.speaker))], [segments]);
+  // The first "Speaker N" nobody has yet, for a voice not in the list.
+  const nextSpeaker = useMemo(() => {
+    let n = speakers.length;
+    let name: string;
+    do name = t('transcript.speaker', { n: ++n }); while (speakers.includes(name));
+    return name;
+  }, [speakers, t]);
   const patch = (index: number, change: Partial<Segment>) => {
     setFiled(null);
     onChange(segments.map((s, i) => (i === index ? { ...s, ...change } : s)));
@@ -66,6 +74,16 @@ export function TranscriptView({ segments, audio, busy, onChange, onSaved, onUni
     player.current.currentTime = toSeconds(stamp);
     void player.current.play();
   };
+
+  // A little earlier, to hear who was talking before.
+  const playOverlap = (stamp: string) => playFrom(String(Math.max(0, toSeconds(stamp) - 1)));
+  // One interruption marks the phrases on both sides of it.
+  const unchecked = new Set(segments.map((s) => s.overlap).filter(Boolean)).size;
+  const checkOverlap = (stamp: string) => {
+    setFiled(null);
+    onChange(segments.map((s) => (s.overlap === stamp ? { ...s, overlap: null } : s)));
+  };
+  const showUnchecked = () => list.current?.querySelector('.overlap')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 
   return (
     <section className="transcript">
@@ -89,7 +107,14 @@ export function TranscriptView({ segments, audio, busy, onChange, onSaved, onUni
         </div>
       )}
       {url && !busy && <audio ref={player} src={url} controls onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onEnded={() => setNow(-1)} />}
-      <ol>
+      {unchecked > 0 && !busy && (
+        <div className="note" role="status">
+          <MessagesSquare size={18} />
+          <span>{t('transcript.overlaps', { count: unchecked })}</span>
+          <Button small onClick={showUnchecked}>{t('transcript.show')}</Button>
+        </div>
+      )}
+      <ol ref={list}>
         {segments.map((s, i) => (
           <li key={`${s.start}-${i}`} className={now >= toSeconds(s.start) && now < toSeconds(s.end) ? 'now' : ''}>
             <div>
@@ -97,12 +122,26 @@ export function TranscriptView({ segments, audio, busy, onChange, onSaved, onUni
               <button type="button" className="num" disabled={!url || busy} title={t('transcript.play')} onClick={() => playFrom(s.start)}>{clock(toSeconds(s.start))}</button>
             </div>
             {editing ? (
-              <textarea className="input" aria-label={s.speaker} value={textOf(s)} onChange={(e) => patch(i, { text: e.target.value, words: [] })} />
+              <div className="phrase">
+                <select className="input small" aria-label={t('transcript.who')} value={s.speaker} onChange={(e) => patch(i, { speaker: e.target.value })}>
+                  {speakers.map((name) => <option key={name}>{name}</option>)}
+                  <option>{nextSpeaker}</option>
+                </select>
+                <textarea className="input" aria-label={s.speaker} value={textOf(s)} onChange={(e) => patch(i, { text: e.target.value, words: [] })} />
+              </div>
             ) : (
               <p>
                 {s.words.length
-                  ? s.words.map((w, k) => <span key={k}><span className={w.confidence < UNSURE ? 'unsure' : ''} title={w.confidence < UNSURE ? t('transcript.unsure', { percent: Math.round(w.confidence * 100) }) : undefined} onClick={() => playFrom(w.start)}>{w.word}</span> </span>)
+                  ? s.words.map((w, k) => <span key={k}><span className={w.confidence < UNSURE || (w.overlap && s.overlap) ? 'unsure' : ''} title={w.confidence < UNSURE ? t('transcript.unsure', { percent: Math.round(w.confidence * 100) }) : undefined} onClick={() => playFrom(w.start)}>{w.word}</span> </span>)
                   : s.text}
+              </p>
+            )}
+            {s.overlap && (
+              <p className="overlap">
+                <MessagesSquare size={16} />
+                <span>{t('transcript.overlap')}</span>
+                <Button kind="quiet" small icon={Play} disabled={!url || busy} onClick={() => playOverlap(s.overlap!)}>{t('transcript.listen')}</Button>
+                <Button kind="quiet" small icon={Check} disabled={busy} onClick={() => checkOverlap(s.overlap!)}>{t('transcript.checked')}</Button>
               </p>
             )}
           </li>
