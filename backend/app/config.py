@@ -71,8 +71,6 @@ class Settings(BaseSettings):
     sudai_model: str = ""
     sudai_max_context_chars: int = 24_000
     sudai_recommendation_threshold: float = 0.85
-    # Path to lexuz.db SQLite RAG corpus. None = use built-in fallback base.
-    lexuz_db_path: str = ""
 
     # ----- Phase D additions (OCR — ported from UDIP) -----
 

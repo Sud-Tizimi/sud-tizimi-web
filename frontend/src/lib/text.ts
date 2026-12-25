@@ -4,9 +4,11 @@ const IGNORED = /[\s\u00ad]/;
 /**
  * Find ``quote`` in ``text`` regardless of line breaks and soft hyphens.
  * Returns ``[start, end)`` in ``text``, or null when the AI rephrased it.
+ * ``after``: words it follows, to tell one "No." from another.
  */
-export function locate(text: string, quote: string): [number, number] | null {
-  const needle = [...quote].filter((c) => !IGNORED.test(c)).join('');
+export function locate(text: string, quote: string, after?: string | null): [number, number] | null {
+  const squeeze = (s: string) => [...s].filter((c) => !IGNORED.test(c)).join('');
+  const needle = squeeze(quote);
   if (!needle) return null;
   const positions: number[] = [];
   let plain = '';
@@ -16,7 +18,7 @@ export function locate(text: string, quote: string): [number, number] | null {
       positions.push(i);
     }
   }
-  const at = plain.indexOf(needle);
+  const at = plain.indexOf(needle, after ? Math.max(0, plain.indexOf(squeeze(after))) : 0);
   return at < 0 ? null : [positions[at], positions[at + needle.length - 1] + 1];
 }
 

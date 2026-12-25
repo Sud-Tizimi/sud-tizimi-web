@@ -34,12 +34,38 @@
 .facts small { grid-column: 2; font-size: 14px; color: var(--ink-3); }
 .facts [aria-current] { background: var(--ai-wash); }
 @media (hover: hover) { .facts button:not(:disabled):not([aria-current]):hover { background: var(--well); } }
+.questions > li { border-top: 1px solid var(--rule); } .questions > li:last-child { border-bottom: 1px solid var(--rule); }
+.questions details[open] { padding-bottom: 22px; }
+.questions summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 15px 0; cursor: pointer; list-style: none; } .questions summary::-webkit-details-marker { display: none; }
+.questions summary > svg { color: var(--ink-3); transition: transform 180ms var(--out); } .questions summary > svg:not(b + svg) { margin-left: auto; } .questions details[open] summary > svg { transform: rotate(180deg); }
+.questions h4 { font: 600 18px/1.35 var(--body); }
+.questions summary b { margin-left: auto; font-weight: 600; }
+.questions .tag:is(.q-agreed, .q-consented, .q-documented) { background: var(--ai-wash); color: var(--ai); }
+.questions .tag.q-disputed, .questions .tag.q-partly { background: var(--gold-wash); color: var(--gold-ink); }
+.questions .tag.q-claimed, .questions .tag.q-unproven { background: var(--warn-wash); color: var(--warn); }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px 28px; }
+.side h5 { margin: 0; font: 600 15px/1.4 var(--body); color: var(--ink-3); }
+.side button { display: block; width: calc(100% + 20px); margin: 0 -10px; padding: 8px 10px; border-radius: 10px; transition: background-color 140ms; }
+.side button:disabled { cursor: default; }
+.side small { display: block; font-size: 14px; color: var(--ai); font-weight: 600; overflow-wrap: anywhere; }
+.side span, .side i { display: block; line-height: 1.5; text-wrap: pretty; } .side i { font-style: normal; color: var(--ink-3); }
+.side [aria-current] { background: var(--ai-wash); }
+@media (hover: hover) { .side button:not(:disabled):not([aria-current]):hover { background: var(--well); } .refs button:hover { background: var(--ai-wash); color: var(--ink); } }
+.questions .missing, .questions .so { display: flex; gap: 9px; margin-top: 10px; line-height: 1.5; } .questions .missing { color: var(--warn); } .questions .so { font-weight: 600; }
+.questions p svg { margin-top: 3px; }
+.refs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.refs button { height: 34px; padding: 0 13px; border-radius: 9px; background: var(--well); font-weight: 600; font-size: 15px; transition: background-color 140ms; }
 .gaps { display: grid; gap: 8px; }
 .laws li { padding: 14px 0; border-top: 1px solid var(--rule); }
-.laws b { font-weight: 600; }
-.laws p { color: var(--ink-2); max-width: 70ch; margin: 4px 0; }
+.laws b { display: block; font-weight: 600; }
 .laws small { font-size: 14px; color: var(--ink-3); }
-.laws a { color: var(--ai); text-decoration: underline; text-underline-offset: 3px; margin-left: 8px; }
+.laws .why { margin-top: 8px; color: var(--ai); font-weight: 600; }
+.laws blockquote { margin: 6px 0 4px; max-width: 74ch; color: var(--ink-2); white-space: pre-line; }
+.laws .btn { margin-left: -12px; }
+:root dialog:has(.article) { max-width: 760px; }
+.article { max-height: 52dvh; overflow-y: auto; margin-top: 14px; padding: 4px 12px 4px 0; line-height: 1.65; }
+.article p + p { margin-top: 10px; }
+.article mark { background: var(--ai-wash); color: inherit; border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .fine { font-size: 15px; color: var(--ink-3); margin-top: 20px; max-width: 70ch; }
 .start { padding-top: 32px; display: grid; gap: 8px; }
 .start h2 { font-size: 23px; } .start p { color: var(--ink-2); margin-bottom: 14px; }
@@ -66,6 +92,7 @@
 .chain section > div { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; gap: 12px; min-height: 420px; }
 .links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .links path { fill: none; stroke: var(--thread); stroke-width: 1.5; stroke-dasharray: 1; transition: stroke 160ms, opacity 160ms; }
+.links path.minor { opacity: 0; }
 .links path.hot { stroke: var(--ai); stroke-width: 2.5; }
 .node { position: relative; width: 100%; padding: 13px 16px; border-radius: 13px; background: var(--card); box-shadow: 0 0 0 1px var(--rule); scroll-margin-top: 150px; transition: opacity 180ms, box-shadow 140ms, background-color 140ms; }
 .node b { display: block; font-weight: 600; line-height: 1.4; }
@@ -83,7 +110,8 @@
 .meter { height: 5px; border-radius: 3px; background: var(--veil); margin-top: 7px; overflow: clip; }
 .meter i { display: block; height: 100%; border-radius: 3px; background: var(--ai-hot); transform-origin: left; transform: scaleX(var(--to)); }
 .node.gap { display: flex; gap: 10px; font-size: 15px; background: var(--warn-wash); color: var(--warn); box-shadow: none; }
-.chain section:last-child > div { justify-content: center; }
+/* The conclusion is what people came for: in sight without scrolling. */
+.chain section:last-child > div { justify-content: flex-start; }
 @media (hover: hover) { button.node:hover { background: var(--ai-wash); } }
 /* Played once per analysis, left to right, the way the AI worked. */
 .play .node { animation: link 380ms var(--out) both; animation-delay: calc(var(--i) * 75ms); }

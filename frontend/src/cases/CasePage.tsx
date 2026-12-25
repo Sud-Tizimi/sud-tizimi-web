@@ -60,6 +60,7 @@ function Workspace({ id }: { id: string }) {
     if (p.get('tab') === 'conclusion') p.delete('tab');
     const opensPane = !!p.get('doc') !== !!params.get('doc') || p.get('tab') !== params.get('tab');
     setParams(p, { replace: !opensPane, viewTransition: opensPane, preventScrollReset: true });
+    if (next.tab) window.scrollTo(0, 0);
   };
   const openDoc = (docId: string | null) => go({ doc: docId, fact: null });
   const openFact = (fact: string) => {

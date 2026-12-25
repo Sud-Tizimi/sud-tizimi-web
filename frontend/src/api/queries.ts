@@ -1,7 +1,7 @@
 /** Every server read and write. Components never call ``api`` for shared data. */
 import { QueryClient, useMutation, useQuery } from '@tanstack/react-query';
 import { api, apiBlob, ApiError, formOf } from './client';
-import type { Activity, Analysis, Case, Doc, Notice, OcrPage, Transcript, User } from './types';
+import type { Activity, Analysis, Article, Case, Doc, Notice, OcrPage, Transcript, User } from './types';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -196,6 +196,15 @@ export const transcribe = ({ audio, provider, language, speakers, diarize }: Tra
 
 export const recognize = async (file: File, lang: string): Promise<OcrPage[]> =>
   (await api<{ pages: OcrPage[] }>('/api/ocr/process', { method: 'POST', body: formOf({ file, lang }) })).pages;
+
+/** The whole article, word for word from lex.uz. "FK:735" */
+export const useArticle = (id: string | null | undefined, enabled: boolean) =>
+  useQuery({
+    queryKey: ['article', id],
+    queryFn: () => api<Article>(`/api/laws/${id!.split(':').map(encodeURIComponent).join('/')}`),
+    enabled: enabled && !!id,
+    staleTime: Infinity,
+  });
 
 /** Which optional services are down. The app works without them, so failures stay quiet. */
 export const useServices = () =>

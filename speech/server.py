@@ -11,7 +11,8 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 from engine import Engine, SpeechError, decode
-from overlaps import Overlaps, mark
+from listening import RATE, Listener
+from overlaps import find, mark
 from phrases import phrases, spelling
 from voices import Voices
 
@@ -28,7 +29,7 @@ app = FastAPI(title="Faysal AI speech")
 HOME = Path(__file__).parent / "engine"
 engine = Engine(HOME)
 voices = Voices(HOME / "voice.onnx")
-overlaps = Overlaps(HOME / "overlap.onnx")
+listener = Listener(HOME / "overlap.onnx")
 
 
 @app.get("/health")
@@ -59,19 +60,19 @@ async def transcribe(
             words = await run_in_threadpool(engine.transcribe, samples, code)
             words = [word for word in words if word["text"].strip()]  # without paragraph marks
             if diarize:
-                words = await run_in_threadpool(voices.name, samples, words, speakers)
-                spans = await run_in_threadpool(overlaps.find, samples)
+                windows = await run_in_threadpool(listener.hear, samples)
+                words = await run_in_threadpool(voices.name, samples, words, windows, speakers)
         except SpeechError as error:
             raise HTTPException(422, str(error)) from error
     if code.startswith("uz"):
         words = [{**word, "text": spelling(word["text"])} for word in words]
     segments = phrases(words)
     if diarize:
-        mark(segments, spans)
+        mark(segments, find(windows, len(samples) / 4 / RATE))
     return {
         "model": "tinyasr",
         "language": language,
-        "duration": len(samples) / 4 / 16_000,
+        "duration": len(samples) / 4 / RATE,
         "text": "\n".join(segment["text"] for segment in segments),
         "segments": segments,
     }

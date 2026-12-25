@@ -4,6 +4,13 @@ import { toSeconds } from '@/lib/text';
 
 const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
 
+/**
+ * Browsers clean the sound up for a call with one person at the microphone:
+ * they mute everyone further away and blur voices into one another. A courtroom
+ * needs the opposite.
+ */
+const ROOM: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: true };
+
 export interface Piece {
   file: File;
   offset: number;
@@ -59,7 +66,7 @@ export class HearingRecorder {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       throw new DOMException('', 'NotSupportedError');
     }
-    return new HearingRecorder(await navigator.mediaDevices.getUserMedia({ audio: true }), pieceMs, onPiece);
+    return new HearingRecorder(await navigator.mediaDevices.getUserMedia({ audio: ROOM }), pieceMs, onPiece);
   }
 
   get seconds(): number {

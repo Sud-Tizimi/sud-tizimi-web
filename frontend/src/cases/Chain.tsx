@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { Doc } from '@/api/types';
 import { Mark } from '@/ui';
 import { isScan } from './Conclusion';
+import { isSettled } from './reasoning';
 import type { Reasoning } from './reasoning';
 
 interface Props {
@@ -25,11 +26,22 @@ const played = new Set<string>();
 
 /**
  * How the AI got from files to its conclusion. Every line is a relation the
- * server returned: file holds fact, fact matched article, article supports result.
+ * server returned: file holds fact, fact raised article, article supports result.
  */
 export function Chain({ runId, reasoning, docs, docId, factId, onDoc, onFact, onClear }: Props) {
   const { t } = useTranslation();
-  const { facts, sources, verdict, confidence, gaps } = reasoning;
+  const { verdict, questions } = reasoning;
+  const gaps = [...questions.flatMap((q) => q.missing), ...reasoning.gaps];
+  // The path to the conclusion runs through what answers its questions; the rest is on the first tab.
+  const facts = useMemo(() => {
+    const answering = new Set(questions.flatMap((q) => [...q.yes, ...q.no, ...q.witnesses]));
+    return answering.size ? reasoning.facts.filter((f) => answering.has(f)) : reasoning.facts;
+  }, [reasoning, questions]);
+  const sources = useMemo(() => {
+    const decisive = new Set(questions.flatMap((q) => q.sources));
+    return decisive.size ? reasoning.sources.filter((s) => decisive.has(s)) : reasoning.sources;
+  }, [reasoning, questions]);
+  const settled = questions.filter(isSettled).length;
   const box = useRef<HTMLDivElement>(null);
   const [law, setLaw] = useState<number | null>(null);
   const [play] = useState(() => !played.has(runId));
@@ -40,12 +52,17 @@ export function Chain({ runId, reasoning, docs, docId, factId, onDoc, onFact, on
     const list: Edge[] = [];
     for (const f of facts) {
       if (f.doc) list.push([`d${f.doc.id}`, `f${f.id}`]);
-      const at = f.source ? sources.indexOf(f.source) : -1;
-      list.push([`f${f.id}`, at >= 0 ? `s${at}` : 'end']);
+      for (const s of f.sources) if (sources.includes(s)) list.push([`f${f.id}`, `s${sources.indexOf(s)}`]);
+      if (!sources.length) list.push([`f${f.id}`, 'end']);
     }
     sources.forEach((_, i) => list.push([`s${i}`, 'end']));
     return list;
   }, [facts, sources]);
+  // At rest a fact shows the one article fewest others share; all of them appear when it is picked.
+  const minor = useMemo(() => new Set(facts.flatMap((f) => {
+    const [, ...rest] = f.sources.filter((s) => sources.includes(s)).sort((a, b) => (a.factIds?.length ?? 0) - (b.factIds?.length ?? 0));
+    return rest.map((s) => `f${f.id}>s${sources.indexOf(s)}`);
+  })), [facts, sources]);
 
   const picked = factId ? `f${factId}` : docId ? `d${docId}` : law !== null ? `s${law}` : null;
   const lit = useMemo(() => trace(picked, edges), [picked, edges]);
@@ -76,7 +93,7 @@ export function Chain({ runId, reasoning, docs, docId, factId, onDoc, onFact, on
     <div ref={box} className={`chain ${play ? 'play' : ''} ${lit ? 'pull' : ''} ${docId ? 'with-sheet' : ''}`}>
       <svg className="links" aria-hidden="true">
         {paths.map(({ key, d, stage }) => (
-          <path key={key} d={d} pathLength={1} className={lit?.edges.has(key) ? 'hot' : ''} style={{ '--i': stage } as CSSProperties} />
+          <path key={key} d={d} pathLength={1} className={lit?.edges.has(key) ? 'hot' : minor.has(key) ? 'minor' : ''} style={{ '--i': stage } as CSSProperties} />
         ))}
       </svg>
       <section>
@@ -117,8 +134,12 @@ export function Chain({ runId, reasoning, docs, docId, factId, onDoc, onFact, on
             <>
               <Mark size={48} />
               <h2>{verdict}</h2>
-              <p><span>{t('ai.confidence')}</span><span className="num">{confidence}%</span></p>
-              <div className="meter"><i style={{ '--to': confidence / 100 } as CSSProperties} /></div>
+              {questions.length > 0 && (
+                <>
+                  <p><span>{t('question.settled')}</span><span className="num">{settled} / {questions.length}</span></p>
+                  <div className="meter"><i style={{ '--to': settled / questions.length } as CSSProperties} /></div>
+                </>
+              )}
             </>
           ), undefined, 'end')}
           {gaps.slice(0, 2).map((gap, i) => <p key={gap} className="node gap" style={{ '--i': 16 + facts.length + i } as CSSProperties}><CircleAlert size={18} /><span>{gap}</span></p>)}

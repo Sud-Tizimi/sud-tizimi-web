@@ -12,6 +12,7 @@ from .api import (
     cases,
     documents,
     health,
+    laws,
     notifications,
     ocr,
     sessions,
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(ai_analyze.doc_router, prefix="/api")
     # Phase D — OCR (UDIP engine ported: PaddleOCR / Tesseract / Gemini / Stub).
     app.include_router(ocr.router, prefix="/api")
+    app.include_router(laws.router, prefix="/api")
     return app
 
 
