@@ -18,6 +18,7 @@ from app.api.schemas.ai_analysis import (
     AICaseEvidenceLink,
     AICaseFact,
     AICaseFactualSynthesis,
+    AICaseQuestion,
     AICaseReasoningOutput,
     AICaseTimelineEvent,
     AICaseTypedAmount,
@@ -25,16 +26,17 @@ from app.api.schemas.ai_analysis import (
     AIRecommendation,
 )
 
+from app.services.ai_law import statements as reading
+from app.services.ai_law.disputes import QUESTIONS, Point, points_of
+from app.services.ai_law.issues import issues_of
+from app.services.ai_law.money import money_in, spell
+from app.services.ai_law.signs import speaks_of
+from app.services.ai_law.statements import Record, Statement
+
 if TYPE_CHECKING:
     from app.services.ai_law.providers import LegalContextSource
 
 
-_MONEY_PATTERN = re.compile(
-    r"\b(?:\d{1,3}(?:[\s\u00a0.,]\d{3})+|\d+)"
-    r"(?:\s*(?:million|millionta|mln|миллион(?:а|ов)?))?"
-    r"\s*(?:so['’`ʻ]?m|sum|uzs|сум)\b",
-    re.IGNORECASE,
-)
 _SERIAL_PATTERN = re.compile(
     r"(?:seriya(?:viy)?\s*(?:raqami)?|serial(?:\s*(?:number|no|raqami))?|"
     r"серийн(?:ый|ого)?\s*(?:номер)?)\s*[:№#-]?\s*"
@@ -129,83 +131,204 @@ _FACT_MARKERS = (
 _STOP_SENTENCE_PREFIXES = ("ilova:", "ilovalar:", "приложение:")
 
 
+# Facts shown per document: what answers a question comes first, then what raises an article.
+_MOST_FACTS = {"hearing": 12, "paper": 5}
+
+
 def synthesize_case_locally(documents: Sequence[AICaseDocumentInput]) -> AICaseFactualSynthesis:
     """Build conservative cross-document facts without legal-source input."""
     if not documents:
         raise ValueError("case_synthesis_requires_documents")
 
-    document_ids = [document.document_id for document in documents]
+    records = {document.document_id: reading.read(document) for document in documents}
+    spoken = [statement for record in records.values() for statement in record.statements]
     grouped_events: dict[str, list[tuple[str, str]]] = defaultdict(list)
-    facts: list[AICaseFact] = []
-
-    for document in documents:
-        sentences = _sentences(document.text)
-        selected = _select_fact_sentences(sentences)
-        if not selected and sentences:
-            selected = sentences[:1]
-        for index, sentence in enumerate(selected[:4], start=1):
-            facts.append(
-                AICaseFact(
-                    fact_id=f"fact:{document.document_id}:{index}",
-                    statement=sentence,
-                    document_ids=[document.document_id],
-                )
-            )
+    for document_id, record in records.items():
         for event_type, markers in _EVENT_MARKERS.items():
             matching = next(
-                (sentence for sentence in sentences if _contains_marker(sentence, markers)),
+                (s.text for s in record.statements if s.role != "judge" and _contains_marker(s.text, markers)),
                 None,
             )
             if matching:
-                grouped_events[event_type].append((document.document_id, matching))
+                grouped_events[event_type].append((document_id, matching))
 
-    timeline = _build_timeline(grouped_events)
-    amounts = _extract_typed_amounts(documents)
-    evidence_links = _build_evidence_links(documents, grouped_events)
-    entities = _build_entities(documents)
-    candidates = _candidate_domains(documents, grouped_events, amounts)
-    primary_domain = candidates[0].domain
+    candidates = _candidate_domains(spoken, grouped_events)
+    domains = [candidate.domain for candidate in candidates]
+    points = points_of(spoken, domains)
+    facts, fact_ids = _facts(records, points, domains)
+    amounts = _amounts(spoken, points)
+    primary_domain = domains[0]
 
     return AICaseFactualSynthesis(
-        document_ids=document_ids,
+        document_ids=[document.document_id for document in documents],
         facts=facts,
-        timeline=timeline,
-        evidence_links=evidence_links,
-        entities=entities,
+        questions=[_question(point, fact_ids, amounts) for point in points],
+        timeline=_build_timeline(grouped_events),
+        evidence_links=_build_evidence_links(documents, grouped_events),
+        entities=_build_entities(documents),
         amounts=amounts,
         candidate_legal_domains=candidates,
         legal_issues=_legal_issues(primary_domain, grouped_events),
         retrieval_terms=_retrieval_terms(primary_domain, grouped_events),
-        uncertainties=_uncertainties(primary_domain, documents, grouped_events),
+        uncertainties=_uncertainties(primary_domain, documents, grouped_events, points, list(records.values())),
     )
 
 
-_DOMAIN_CONCLUSIONS = {
-    "family": "Hujjatlar majmuasida oilaviy munosabatlardan kelib chiqqan nizo markaziy o'rin tutadi.",
-    "labor": "Hujjatlar majmuasida mehnat munosabatlaridan kelib chiqqan nizo markaziy o'rin tutadi.",
-    "tax": "Hujjatlar majmuasida soliq majburiyatlari bilan bog'liq nizo markaziy o'rin tutadi.",
+def _facts(
+    records: dict[str, Record], points: Sequence[Point], domains: list[str]
+) -> tuple[list[AICaseFact], dict[Statement, str]]:
+    """The statements worth the judge's time, word for word and in their order."""
+    answering = {statement for point in points for statement in point.said}
+    facts: list[AICaseFact] = []
+    ids: dict[Statement, str] = {}
+    for document_id, record in records.items():
+        weights: dict[Statement, int] = {}
+        for statement in record.statements:
+            text = statement.text
+            if statement.role == "judge" or text.endswith("?") or _is_furniture(text) or statement in weights:
+                continue
+            weight = (
+                (4 if statement in answering else 0)
+                + (2 if issues_of(text, domains) else 0)
+                + (1 if money_in(text) or _contains_marker(text, _FACT_MARKERS) else 0)
+            )
+            if weight:
+                weights[statement] = weight
+        most = _MOST_FACTS["hearing" if record.is_hearing else "paper"]
+        chosen = set(sorted(weights, key=lambda s: -weights[s])[:most])
+        # Every document has to be represented, even one that says nothing we know.
+        kept = [s for s in record.statements if s in chosen] or record.statements[:1]
+        for statement in dict.fromkeys(kept):
+            ids[statement] = f"fact:{document_id}:{sum(s.document_id == document_id for s in ids) + 1}"
+            facts.append(
+                AICaseFact(
+                    fact_id=ids[statement],
+                    statement=statement.text,
+                    document_ids=[document_id],
+                    role=statement.role,
+                    speaker=statement.speaker,
+                    time=statement.time,
+                    answers=statement.answers,
+                )
+            )
+    return facts, ids
+
+
+def _question(point: Point, ids: dict[Statement, str], amounts: Sequence[AICaseTypedAmount]) -> AICaseQuestion:
+    def known(side: Sequence[Statement]) -> list[str]:
+        return [ids[statement] for statement in dict.fromkeys(side) if statement in ids]
+
+    return AICaseQuestion(
+        name=point.question.name,
+        status=point.status,
+        yes=known(point.yes),
+        no=known(point.no),
+        witnesses=known(point.witnesses),
+        articles=list(point.question.articles),
+        amount=spell(point.sum) if point.sum else None,
+        missing=point.missing,
+        note=_rest_of_debt(point, amounts),
+    )
+
+
+def _rest_of_debt(point: Point, amounts: Sequence[AICaseTypedAmount]) -> str | None:
+    """What is left to pay if the claimed part-payment turns out to be true."""
+    debts = {value for amount in amounts if amount.amount_type == "debt" for value in money_in(amount.amount)}
+    if point.question.topic != "qaytarilgani" or not point.sum or len(debts) != 1:
+        return None
+    left = debts.pop() - point.sum
+    return f"To'lov tasdiqlansa, qolgan qarz {spell(left)}." if left > 0 else None
+
+
+def _amounts(statements: Sequence[Statement], points: Sequence[Point]) -> list[AICaseTypedAmount]:
+    """Sums with what they are, the same sum counted once however it is written."""
+    paid = {s for point in points if point.question.topic == "qaytarilgani" for s in point.yes}
+    found: dict[tuple[int, str], AICaseTypedAmount] = {}
+    for statement in statements:
+        for value in money_in(statement.text):
+            amount_type = "payment" if statement in paid else _amount_type(statement.text)
+            known = found.get((value, amount_type))
+            if known is None:
+                found[value, amount_type] = AICaseTypedAmount(
+                    amount=spell(value),
+                    currency="UZS",
+                    amount_type=amount_type,
+                    context=statement.text[:1000],
+                    document_ids=[statement.document_id],
+                )
+            elif statement.document_id not in known.document_ids:
+                known.document_ids.append(statement.document_id)
+    # The same sum repeated without context adds nothing to the explained one.
+    explained = {value for value, amount_type in found if amount_type != "unknown"}
+    return [item for (value, kind), item in found.items() if kind != "unknown" or value not in explained]
+
+
+# The narrower subjects come out of the loan count: "soliq qarzi" is a tax matter.
+_SUBJECTS = {
+    "family": ("aliment", "nikoh", "ajrash", "farzand", "алимент", "брак !браке", "развод", "супруг"),
+    "labor": ("ish haqi", "oylig", "ishdan bo'shat", "ishga tikla", "mehnat shartnoma", "ish beruvchi", "зарплат", "уволи", "уволен", "трудов"),
+    "tax": ("soliq", "налог"),
+    "civil_debt": tuple(
+        f"{word} !soliq !soliqni !aliment"
+        for word in ("qarz", "qarzga", "tilxat", "kredit", "долг", "задолж", "займ", "расписк")
+    ),
+}
+_DISPUTES = {
+    "civil_debt": "qarzni undirish",
+    "family": "oilaviy munosabatlar",
+    "labor": "mehnat munosabatlari",
+    "tax": "soliq majburiyati",
+    "criminal_property": "o'zganing mulkini olib chiqish",
+}
+_STATUS_WORDS = {
+    "agreed": "tan olingan",
+    "consented": "bo'yicha taraflar rozi",
+    "partly": "qisman tan olingan",
+    "documented": "hujjatlarda qayd etilgan",
+    "disputed": "bahsli",
+    "claimed": "hozircha isbotlanmagan",
+    "unproven": "haqida dalil yo'q",
+}
+_SIDES = {
+    "claimant": "da'vogar", "respondent": "javobgar", "witness": "guvoh", "document": "hujjat", "other": "so'zlovchi",
 }
 
 
-def _debt_conclusion(synthesis: AICaseFactualSynthesis) -> str:
-    """State the sum and how many documents agree on it; both can be checked."""
-    debts = [amount for amount in synthesis.amounts if amount.amount_type == "debt"]
-    if not debts:
-        return "Nizo qarzni undirish haqida, biroq hujjatlarda qarz summasi aniq ko'rsatilmagan."
-    main = max(debts, key=lambda amount: len(amount.document_ids))
-    if len(debts) > 1:
-        return (
-            "Nizo qarzni undirish haqida, biroq hujjatlarda qarz summasi turlicha: "
-            + ", ".join(amount.amount for amount in debts[:3])
-            + "."
-        )
-    count = len(main.document_ids)
-    if count > 1:
-        return (
-            f"Nizo qarzni undirish haqida. {count} ta hujjat bir xil qarz summasini "
-            f"ko'rsatadi: {main.amount}."
-        )
-    return f"Nizo qarzni undirish haqida. Qarz summasi {main.amount}, u bitta hujjatda ko'rsatilgan."
+def _summary(synthesis: AICaseFactualSynthesis) -> tuple[str, str]:
+    """One line for the judge, and the same with who says what."""
+    domain = synthesis.candidate_legal_domains[0].domain
+    subject = _DISPUTES.get(domain)
+    if subject is None:
+        text = "Hujjatlardagi faktlar yig'ildi, lekin nizo turini aniqlab bo'lmadi."
+        return text, text
+    opening = f"Nizo {subject} haqida."
+    debts = [amount.amount for amount in synthesis.amounts if amount.amount_type == "debt"]
+    roles = {fact.fact_id: fact.role for fact in synthesis.facts}
+    lines, details = {}, [opening]
+    if domain == "civil_debt" and len(debts) > 1:
+        lines["sum"] = f"Hujjatlarda qarz summasi turlicha: {', '.join(debts[:3])}."
+        details.append(lines["sum"])
+    table = {question.name: question for question in QUESTIONS}
+    for question in synthesis.questions:
+        entry = table[question.name]
+        amount = f"{question.amount} " if question.amount else ""
+        line = f"{amount}{entry.topic} {_STATUS_WORDS[question.status]}"
+        line = line[0].upper() + line[1:]
+        lines[question.status, entry.topic] = f"{line}."
+        sides = [
+            f"{answer} — {', '.join(dict.fromkeys(_SIDES[roles[i]] for i in ids if roles.get(i) in _SIDES))}"
+            for answer, ids in (("ha", question.yes), ("yo'q", question.no))
+            if ids
+        ]
+        if question.witnesses:
+            sides.append("guvoh ko'rsatuvi bor")
+        details.append(f"{line} ({'; '.join(sides)})." if sides else f"{line}.")
+        details += [question.note] if question.note else []
+    # What everything rests on, then what is in dispute; a headline has room for two.
+    base = [line for key, line in lines.items() if key == "sum" or key[0] in ("agreed", "consented", "documented") and key[1] != "da'vo"]
+    open_ = [line for key, line in lines.items() if key != "sum" and key[0] in ("disputed", "claimed", "unproven") and key[1] != "da'vo"]
+    headline = " ".join([*base[:1], *open_[:1]] if base and open_ else (base or open_)[:2])
+    return headline or opening, " ".join(details)
 
 
 def reason_case_locally(
@@ -215,21 +338,7 @@ def reason_case_locally(
     """Produce a conservative local result and disclose missing legal context."""
     primary = synthesis.candidate_legal_domains[0]
     evidence_summary = [fact.statement for fact in synthesis.facts[:8]]
-    if primary.domain == "criminal_property":
-        factual_conclusion = (
-            "Hujjatlar majmuasi mulkka egalik, ruxsatsiz olib chiqish, keyingi sotuv, "
-            "to'lov, ashyoviy identifikatorlar va tan olishga oid o'zaro bog'liq "
-            "dalillar mavjudligini ko'rsatadi."
-        )
-    elif primary.domain == "civil_debt":
-        factual_conclusion = _debt_conclusion(synthesis)
-    elif primary.domain in _DOMAIN_CONCLUSIONS:
-        factual_conclusion = _DOMAIN_CONCLUSIONS[primary.domain]
-    else:
-        factual_conclusion = (
-            "Hujjatlardagi faktlar birlashtirildi, biroq nizo turini ishonchli "
-            "aniqlash uchun qo'shimcha tekshiruv kerak."
-        )
+    factual_conclusion, details = _summary(synthesis)
 
     findings = [
         AILegalFinding(kind="document_fact", statement=fact.statement, source_ids=[])
@@ -246,7 +355,7 @@ def reason_case_locally(
                 )
             )
         explanation = (
-            f"{factual_conclusion} Huquqiy baholash faqat yuqorida ko'rsatilgan "
+            f"{details} Huquqiy baholash faqat yuqorida ko'rsatilgan "
             "qonun moddalariga asoslangan."
         )
         recommendation = AIRecommendation(
@@ -267,7 +376,7 @@ def reason_case_locally(
             )
         )
         explanation = (
-            f"{factual_conclusion} Biroq bu nizo turi bo'yicha bazada ishonchli huquqiy "
+            f"{details} Biroq bu nizo turi bo'yicha bazada ishonchli huquqiy "
             "manba yo'q, shu sababli tizim huquqiy xulosa bermadi."
         )
         recommendation = AIRecommendation(
@@ -288,23 +397,8 @@ def reason_case_locally(
     )
 
 
-def _sentences(text: str) -> list[str]:
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    # PDF extraction breaks lines mid-sentence; rejoin those before splitting.
-    normalized = re.sub(r"(?<![.!?:;\n])\n(?=[a-zа-яёўқғҳ0-9])", " ", normalized)
-    parts = re.split(r"(?<=[.!?])\s+|\n+", normalized)
-    return [" ".join(part.split()) for part in parts if len(" ".join(part.split())) >= 12]
-
-
-def _select_fact_sentences(sentences: Iterable[str]) -> list[str]:
-    selected = []
-    for sentence in sentences:
-        lowered = _normalize(sentence)
-        if lowered.startswith(_STOP_SENTENCE_PREFIXES) or _is_title(sentence):
-            continue
-        if any(marker in lowered for marker in _FACT_MARKERS):
-            selected.append(sentence)
-    return selected
+def _is_furniture(sentence: str) -> bool:
+    return _normalize(sentence).startswith(_STOP_SENTENCE_PREFIXES) or _is_title(sentence)
 
 
 def _is_title(sentence: str) -> bool:
@@ -346,35 +440,6 @@ def _build_timeline(
             )
         )
     return result
-
-
-def _extract_typed_amounts(
-    documents: Sequence[AICaseDocumentInput],
-) -> list[AICaseTypedAmount]:
-    amounts: dict[tuple[str, str], AICaseTypedAmount] = {}
-    for document in documents:
-        for sentence in _sentences(document.text):
-            for match in _MONEY_PATTERN.finditer(sentence):
-                amount = " ".join(match.group(0).split())
-                amount_type = _amount_type(sentence)
-                key = (_normalize(amount), amount_type)
-                if key not in amounts:
-                    amounts[key] = AICaseTypedAmount(
-                        amount=amount,
-                        currency="UZS",
-                        amount_type=amount_type,
-                        context=sentence,
-                        document_ids=[document.document_id],
-                    )
-                elif document.document_id not in amounts[key].document_ids:
-                    amounts[key].document_ids.append(document.document_id)
-    # The same sum repeated without context adds nothing to the explained one.
-    explained = {amount for amount, amount_type in amounts if amount_type != "unknown"}
-    return [
-        item
-        for (amount, amount_type), item in amounts.items()
-        if amount_type != "unknown" or amount not in explained
-    ]
 
 
 def _amount_type(context: str) -> str:
@@ -462,15 +527,16 @@ def _build_entities(documents: Sequence[AICaseDocumentInput]) -> list[AICaseEnti
 
 
 def _candidate_domains(
-    documents: Sequence[AICaseDocumentInput],
+    statements: Sequence[Statement],
     grouped_events: dict[str, list[tuple[str, str]]],
-    amounts: Sequence[AICaseTypedAmount],
 ) -> list[AICandidateLegalDomain]:
     event_count = sum(bool(grouped_events.get(name)) for name in _EVENT_MARKERS)
     candidates: list[AICandidateLegalDomain] = []
+    crime = False
     if grouped_events.get("ownership") and event_count >= 4 and any(
         grouped_events.get(name) for name in ("taking", "sale", "admission")
     ):
+        crime = True
         confidence = min(0.64 + event_count * 0.04, 0.94)
         candidates.append(
             AICandidateLegalDomain(
@@ -483,38 +549,20 @@ def _candidate_domains(
             )
         )
 
-    combined = _normalize("\n".join(document.text for document in documents))
-    central_debt = bool(
-        re.search(
-            r"(?:qarz\s+shartnoma|qarzni\s+(?:undirish|qaytar)|qarzdorlikni\s+undirish|"
-            r"договор\s+займа|взыскан\w*\s+задолж|возврат\w*\s+долг)",
-            combined,
-        )
-    )
-    if central_debt:
-        candidates.append(
-            AICandidateLegalDomain(
-                domain="civil_debt",
-                confidence=0.82,
-                rationale="Qarz majburiyatini undirish yoki qaytarish hujjatlarning markaziy talabidir.",
-            )
-        )
-
-    marker_domains = (
-        ("family", ("aliment", "nikoh", "ajrash", "алимет", "брак")),
-        ("labor", ("mehnat shartnoma", "ish haqi", "ishga tiklash", "трудов", "зарплат")),
-        ("tax", ("soliq nizosi", "soliq qarzdor", "налогов", "налоговая задолж")),
-    )
-    for domain, markers in marker_domains:
-        if any(marker in combined for marker in markers):
+    # Every sentence that names the subject of a dispute votes for it. "Did not pay"
+    # alone does not: wages, tax and loans can all be unpaid.
+    votes = {domain: sum(speaks_of(s.text, words) for s in statements) for domain, words in _SUBJECTS.items()}
+    most = max(votes.values())
+    for domain, count in votes.items():
+        # One passing mention next to a clear dispute is not a second dispute.
+        if count and not crime and count >= max(most / 2, 1):
             candidates.append(
                 AICandidateLegalDomain(
                     domain=domain,
-                    confidence=0.72,
-                    rationale=f"Hujjatlar majmuasida {domain} domainiga oid markaziy belgilar mavjud.",
+                    confidence=round(min(0.55 + 0.05 * count, 0.9) * (1 if count == most else 0.8), 2),
+                    rationale=f"{count} ta gap shu turdagi nizo haqida.",
                 )
             )
-
     if not candidates:
         candidates.append(
             AICandidateLegalDomain(
@@ -573,23 +621,30 @@ def _uncertainties(
     primary_domain: str,
     documents: Sequence[AICaseDocumentInput],
     grouped_events: dict[str, list[tuple[str, str]]],
+    points: Sequence[Point],
+    records: Sequence[Record],
 ) -> list[str]:
     """What the reader still has to establish, for the kind of dispute found."""
     text = _normalize("\n".join(document.text for document in documents))
-    uncertainties = []
+    gaps = [gap for point in points for gap in point.missing]
     if primary_domain == "civil_debt":
         if not re.search(r"shartnoma|tilxat|шартнома|тилхат|договор|расписк", text):
-            uncertainties.append("Qarzni tasdiqlovchi shartnoma yoki tilxat aniqlanmadi.")
+            gaps.append("Qarzni tasdiqlovchi shartnoma yoki tilxat topilmadi.")
         if not re.search(r"\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|muddat|срок", text):
-            uncertainties.append("Qarzni qaytarish muddati aniqlanmadi.")
-    if primary_domain != "criminal_property":
-        if not re.search(r"e'tiroz|tushuntirish|эътироз|тушунтириш|возражен|объяснен", text):
-            uncertainties.append("Javobgarning e'tirozi yoki tushuntirishi topilmadi.")
-        return uncertainties
-    if not grouped_events.get("ownership"):
-        uncertainties.append("Mulk huquqini tasdiqlovchi dalil aniqlanmadi.")
-    if not grouped_events.get("serial"):
-        uncertainties.append("Ashyoviy identifikatorlar bo'yicha bog'lanish aniqlanmadi.")
-    if not grouped_events.get("admission"):
-        uncertainties.append("Tan olish yoki bevosita tushuntirish aniqlanmadi.")
-    return uncertainties
+            gaps.append("Qarzni qaytarish muddati aniqlanmadi.")
+    if primary_domain == "criminal_property":
+        if not grouped_events.get("ownership"):
+            gaps.append("Mulk huquqini tasdiqlovchi dalil aniqlanmadi.")
+        if not grouped_events.get("serial"):
+            gaps.append("Ashyoviy identifikatorlar bo'yicha bog'lanish aniqlanmadi.")
+        if not grouped_events.get("admission"):
+            gaps.append("Tan olish yoki bevosita tushuntirish aniqlanmadi.")
+    elif primary_domain != "unknown" and not any(statement.role == "respondent" for record in records for statement in record.statements):
+        gaps.append("Javobgarning e'tirozi yoki tushuntirishi topilmadi.")
+    if any(record.guessed for record in records):
+        gaps.append("Bayonnomada so'zlovchilar nomi yo'q, kim ekani suhbatdan aniqlandi. Tekshiring.")
+    elif any(record.unnamed for record in records):
+        gaps.append("Bayonnomada so'zlovchilarning kimligi ko'rsatilmagan.")
+    if overlaps := sum(record.overlaps for record in records):
+        gaps.append(f"Bayonnomaning {overlaps} joyida bir vaqtda gapirilgan, ayrim so'zlar tushib qolgan bo'lishi mumkin.")
+    return list(dict.fromkeys(gaps))

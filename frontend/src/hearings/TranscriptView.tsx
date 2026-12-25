@@ -99,9 +99,11 @@ export function TranscriptView({ segments, audio, busy, onChange, onSaved, onUni
       {filed && <p className="note ok" role="status"><span>{t('transcript.saved')}</span><Link className="btn soft small" to={`/cases/${filed.caseId}?tab=files&doc=${filed.id}`}>{t('transcript.open')}</Link></p>}
       {editing && (
         <div className="speakers">
+          {/* The analysis tells the parties apart by these words. */}
+          <datalist id="voices">{t('transcript.voices').split(', ').map((v) => <option key={v} value={v} />)}</datalist>
           {speakers.map((name, i) => (
             <Field key={i} label={t('transcript.speaker', { n: i + 1 })}>
-              <input className="input small" defaultValue={name} onBlur={(e) => { const to = e.target.value.trim(); if (to && to !== name) rename(name, to); }} />
+              <input className="input small" list="voices" defaultValue={name} onBlur={(e) => { const to = e.target.value.trim(); if (to && to !== name) rename(name, to); }} />
             </Field>
           ))}
         </div>
@@ -118,7 +120,7 @@ export function TranscriptView({ segments, audio, busy, onChange, onSaved, onUni
         {segments.map((s, i) => (
           <li key={`${s.start}-${i}`} className={now >= toSeconds(s.start) && now < toSeconds(s.end) ? 'now' : ''}>
             <div>
-              <b style={{ '--hue': (speakers.indexOf(s.speaker) * 67 + 215) % 360 } as React.CSSProperties}>{s.speaker}</b>
+              {s.speaker && <b style={{ '--hue': (speakers.indexOf(s.speaker) * 67 + 215) % 360 } as React.CSSProperties}>{s.speaker}</b>}
               <button type="button" className="num" disabled={!url || busy} title={t('transcript.play')} onClick={() => playFrom(s.start)}>{clock(toSeconds(s.start))}</button>
             </div>
             {editing ? (

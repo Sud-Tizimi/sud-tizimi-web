@@ -1,4 +1,4 @@
-import type { Analysis, Doc, LegalSource } from '@/api/types';
+import type { Analysis, Doc, LegalSource, QuestionStatus, Voice } from '@/api/types';
 import { restoreNames } from '@/lib/text';
 
 export interface ReasonedFact {
@@ -6,12 +6,32 @@ export interface ReasonedFact {
   /** The AI's words with real names put back, so it can be found in the document. */
   text: string;
   doc?: Doc;
-  source?: LegalSource;
+  sources: LegalSource[];
+  role?: Voice | null;
+  speaker?: string | null;
+  time?: string | null;
+  /** The question a short answer replies to. */
+  asked?: string;
 }
+
+export interface ReasonedQuestion {
+  name: string;
+  status: QuestionStatus;
+  amount?: string;
+  yes: ReasonedFact[];
+  no: ReasonedFact[];
+  witnesses: ReasonedFact[];
+  missing: string[];
+  note?: string | null;
+  sources: LegalSource[];
+}
+
+/** Nothing left to argue about. */
+export const isSettled = (q: ReasonedQuestion) => q.status === 'agreed' || q.status === 'consented' || q.status === 'documented';
 
 export interface Reasoning {
   verdict: string;
-  confidence: number;
+  questions: ReasonedQuestion[];
   domain?: string;
   amounts: Array<{ amount: string; type: string }>;
   facts: ReasonedFact[];
@@ -32,19 +52,43 @@ export function readReasoning(analysis: Analysis | null | undefined, docs: Doc[]
     restoreNames(text, result.anonymizedEntities).replace(/(\d) (?=\d{3}(?!\d))/g, '$1\u00a0');
   const sources = result.matchedSources ?? [];
   const finished = analysis.finishedAt ?? analysis.startedAt;
+  const facts: ReasonedFact[] = (result.factualSynthesis?.facts ?? []).map((fact) => ({
+    id: fact.factId,
+    text: real(fact.statement),
+    doc: docs.find((d) => fact.documentIds.includes(d.id)),
+    sources: sources.filter((s) => s.factIds?.includes(fact.factId)),
+    role: fact.role,
+    speaker: fact.speaker && real(fact.speaker),
+    time: fact.time,
+    asked: fact.answers ? real(fact.answers) : undefined,
+  }));
+  const pick = (ids: string[]) => facts.filter((f) => ids.includes(f.id));
+  const questions = (result.factualSynthesis?.questions ?? []).map((q) => (
+    {
+      name: q.name,
+      status: q.status,
+      amount: q.amount ? real(q.amount) : undefined,
+      yes: pick(q.yes),
+      no: pick(q.no),
+      witnesses: pick(q.witnesses),
+      missing: q.missing.map(real),
+      note: q.note && real(q.note),
+      sources: (q.articles ?? []).flatMap((key) => sources.filter((s) => s.sourceId === key)),
+    }
+  ));
+  // What is still open comes first; the server's order holds within each part.
+  questions.sort((a, b) => Number(isSettled(a)) - Number(isSettled(b)));
+  const shown = new Set(questions.flatMap((q) => q.missing));
   return {
     verdict: real(result.primaryConclusion || result.explanation || ''),
-    confidence: result.confidencePercent ?? 0,
+    questions,
     domain: result.candidateLegalDomains?.[0]?.domain,
-    amounts: (result.typedAmounts ?? []).slice(0, 3).map((a) => ({ amount: real(a.amount), type: a.amountType })),
-    facts: (result.factualSynthesis?.facts ?? []).map((fact) => ({
-      id: fact.factId,
-      text: real(fact.statement),
-      doc: docs.find((d) => fact.documentIds.includes(d.id)),
-      source: sources.find((s) => s.factIds?.includes(fact.factId)),
-    })),
+    // A payment somebody claims is a question, not a fact about the case.
+    amounts: (result.typedAmounts ?? []).filter((a) => a.amountType !== 'payment' || !questions.length).slice(0, 3).map((a) => ({ amount: real(a.amount), type: a.amountType })),
+    facts,
     sources,
-    gaps: (result.uncertainties ?? []).map(real),
+    // What is missing for a question is said next to it.
+    gaps: (result.uncertainties ?? []).map(real).filter((gap) => !shown.has(gap)),
     advice: result.humanReview && real(result.humanReview.risk),
     unread: result.subFailures?.length ?? 0,
     outdated: docs.some((d) => d.uploadedAt > finished),

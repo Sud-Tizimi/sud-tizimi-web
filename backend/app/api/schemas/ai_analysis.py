@@ -106,7 +106,10 @@ class AIMatchedSource(AIWireModel):
     source_id: Optional[str] = None
     source_url: Optional[str] = None
     category_path: Optional[str] = None
-    # Case-level runs only: facts whose wording this source was matched on.
+    # The situation in the case that calls for this article, and when lex.uz last amended it.
+    reason: Optional[str] = None
+    amended: Optional[str] = None
+    # Case-level runs only: the facts that raised it.
     fact_ids: List[str] = Field(default_factory=list)
 
 
@@ -162,6 +165,8 @@ CaseAmountType = Literal[
     "salary",
     "unknown",
 ]
+CaseRole = Literal["claimant", "respondent", "witness", "judge", "document", "other"]
+CaseQuestionStatus = Literal["agreed", "consented", "partly", "documented", "disputed", "claimed", "unproven"]
 CaseLegalDomain = Literal[
     "criminal_property",
     "civil_debt",
@@ -185,6 +190,25 @@ class AICaseFact(AIStrictWireModel):
     fact_id: str = Field(min_length=1, max_length=120)
     statement: str = Field(min_length=1, max_length=4000)
     document_ids: List[str] = Field(min_length=1)
+    # Whose word it is; in a hearing record also who spoke, when, and to what question.
+    role: Optional[CaseRole] = None
+    speaker: Optional[str] = None
+    time: Optional[str] = None
+    answers: Optional[str] = None
+
+
+class AICaseQuestion(AIStrictWireModel):
+    """A question the judge has to settle, with the facts on each side."""
+
+    name: str = Field(min_length=1, max_length=300)
+    status: CaseQuestionStatus
+    yes: List[str] = Field(default_factory=list)  # fact ids
+    no: List[str] = Field(default_factory=list)
+    witnesses: List[str] = Field(default_factory=list)
+    articles: List[str] = Field(default_factory=list)  # "FK:257"; their texts are in matched sources
+    amount: Optional[str] = None
+    missing: List[str] = Field(default_factory=list)
+    note: Optional[str] = None
 
 
 class AICaseTimelineEvent(AIStrictWireModel):
@@ -224,6 +248,7 @@ class AICaseFactualSynthesis(AIStrictWireModel):
 
     document_ids: List[str] = Field(min_length=1)
     facts: List[AICaseFact] = Field(default_factory=list)
+    questions: List[AICaseQuestion] = Field(default_factory=list)
     timeline: List[AICaseTimelineEvent] = Field(default_factory=list)
     evidence_links: List[AICaseEvidenceLink] = Field(default_factory=list)
     entities: List[AICaseEntity] = Field(default_factory=list)

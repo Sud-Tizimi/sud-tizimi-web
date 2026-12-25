@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioLines, Loader2, Mic, Square } from 'lucide-react';
+import { AudioLines, Loader2, Mic, Square, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker } from 'react-router-dom';
 import { transcribe, useServices } from '@/api/queries';
@@ -45,10 +45,11 @@ export function Hearings() {
   const recognise = useCallback(async ({ file, offset }: Piece, replace = false) => {
     setPending((n) => n + 1);
     try {
-      const found = shift(await transcribe({ audio: file, diarize: replace || settings.current.provider !== 'local', ...settings.current }), offset).map((s) => ({
+      const named = replace || settings.current.provider !== 'local';
+      const found = shift(await transcribe({ audio: file, diarize: named, ...settings.current }), offset).map((s) => ({
         ...s,
-        // Services answer "Speaker 2" or "SPEAKER_01"; show the reader's own language.
-        speaker: s.speaker.replace(/^speaker[ _-]*0*(\d+)$/i, (_, n: string) => t('transcript.speaker', { n })),
+        // Who speaks is only known from the whole recording. Services answer "Speaker 2" or "SPEAKER_01"; show the reader's own language.
+        speaker: named ? s.speaker.replace(/^speaker[ _-]*0*(\d+)$/i, (_, n: string) => t('transcript.speaker', { n })) : '',
       }));
       if (replace) whole.current = true;
       else if (whole.current) return;
@@ -59,6 +60,8 @@ export function Hearings() {
     } catch (e) {
       setMissed((n) => n + 1);
       setError(errorKey(e));
+      // Nobody will tell the voices apart now, so the reader does it by hand.
+      if (replace) setSegments((all) => all.map((s) => (s.speaker ? s : { ...s, speaker: t('transcript.speaker', { n: 1 }) })));
     } finally {
       setPending((n) => n - 1);
     }
@@ -100,6 +103,16 @@ export function Hearings() {
     void recognise({ file, offset: 0 }, true);
   };
 
+  /** Reads everything again knowing how many people spoke. */
+  const readFor = (count: string) => {
+    if (!audio) return;
+    setPeople(count);
+    settings.current = { ...settings.current, speakers: count };
+    setMissed(0);
+    void recognise({ file: audio, offset: 0 }, true);
+  };
+  const oneVoice = !people && segments.length >= 3 && new Set(segments.map((s) => s.speaker)).size === 1 && !!segments[0].speaker;
+
   const atRisk = !!recorder || !saved;
   const blocker = useBlocker(({ currentLocation, nextLocation }) => atRisk && currentLocation.pathname !== nextLocation.pathname);
   useEffect(() => {
@@ -115,7 +128,7 @@ export function Hearings() {
       <header className={`band stage ${recorder ? 'live' : ''}`}>
         <div className="stage-text">
           <h1>{recorder ? <Timer recorder={recorder} /> : t('hearing.title')}</h1>
-          <p>{t(recorder ? 'hearing.liveHint' : 'hearing.hint', { n: PIECE_SECONDS[provider] })}</p>
+          <p>{t(recorder ? 'hearing.liveHint' : 'hearing.hint', { n: PIECE_SECONDS[provider] })}{recorder && provider === 'local' && ` ${t('hearing.liveVoices')}`}</p>
           {mode === 'live' && (
             <div className="row">
               {recorder ? (
@@ -161,6 +174,13 @@ export function Hearings() {
             {audio && !busy && <Button small onClick={() => { setMissed(0); void recognise({ file: audio, offset: 0 }, true); }}>{t('hearing.again')}</Button>}
           </div>
         )}
+        {oneVoice && audio && pending === 0 && (
+          <div className="note" role="status" style={{ marginTop: 12 }}>
+            <Users size={18} />
+            <span>{t('hearing.oneVoice')}</span>
+            <Button small onClick={() => readFor('2')}>{t('hearing.wereTwo')}</Button>
+          </div>
+        )}
         {segments.length > 0 ? (
           <TranscriptView
             segments={segments}
@@ -168,7 +188,7 @@ export function Hearings() {
             busy={busy}
             onChange={(next) => { setSegments(next); setSaved(false); }}
             onSaved={() => setSaved(true)}
-            onUnify={audio ? () => { setMissed(0); void recognise({ file: audio, offset: 0 }, true); } : undefined}
+            onUnify={audio ? () => readFor(people) : undefined}
             onClear={reset}
           />
         ) : (

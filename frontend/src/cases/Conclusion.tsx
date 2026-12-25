@@ -6,6 +6,9 @@ import type { Case, Doc } from '@/api/types';
 import { clock } from '@/lib/text';
 import { Bones, Button, Empty } from '@/ui';
 import { UploadZone } from './Files';
+import { Laws } from './Laws';
+import { Questions } from './Questions';
+import { isSettled } from './reasoning';
 import type { Reasoning } from './reasoning';
 
 interface Props {
@@ -46,7 +49,10 @@ export function Conclusion({ item, docs, loading, failure, reasoning, analyzing,
     );
   }
 
-  const { verdict, confidence, domain, amounts, facts, sources, gaps, advice, unread, outdated } = reasoning;
+  const { verdict, questions, domain, amounts, facts, sources, gaps, advice, unread, outdated } = reasoning;
+  const answering = new Set(questions.flatMap((q) => [...q.yes, ...q.no, ...q.witnesses]));
+  const others = facts.filter((f) => !answering.has(f));
+  const open = questions.filter((q) => !isSettled(q)).length;
   return (
     <div className={`conclusion ${reveal ? 'reveal' : ''}`}>
       {(outdated || unread > 0) && (
@@ -61,7 +67,7 @@ export function Conclusion({ item, docs, loading, failure, reasoning, analyzing,
         <dl>
           {domain && domain !== 'unknown' && <div><dt>{t('ai.kind')}</dt><dd>{t(`domain.${domain}`)}</dd></div>}
           {amounts.map((a) => <div key={a.amount + a.type}><dt>{t(`amount.${a.type}`)}</dt><dd className="num">{a.amount}</dd></div>)}
-          <div><dt>{t('ai.confidence')}</dt><dd className="num">{confidence}%</dd></div>
+          {questions.length > 0 && <div><dt>{t('question.open')}</dt><dd className="num">{open} / {questions.length}</dd></div>}
         </dl>
         <div className="row">
           {facts.length > 0 && <Button icon={Waypoints} onClick={onChain}>{t('ai.showChain')}</Button>}
@@ -69,16 +75,22 @@ export function Conclusion({ item, docs, loading, failure, reasoning, analyzing,
         </div>
       </section>
 
-      {facts.length > 0 && (
+      {questions.length > 0 && (
         <section>
-          <h3>{t('ai.evidence')}</h3>
+          <h3>{t('question.title')}</h3>
+          <Questions questions={questions} factId={factId} onFact={onFact} />
+        </section>
+      )}
+      {others.length > 0 && (
+        <section>
+          <h3>{t(questions.length ? 'ai.otherEvidence' : 'ai.evidence')}</h3>
           <ul className="facts">
-            {facts.map((fact, i) => (
+            {others.map((fact, i) => (
               <li key={fact.id} style={{ '--i': i } as CSSProperties}>
                 <button type="button" aria-current={fact.id === factId || undefined} disabled={!fact.doc} onClick={() => onFact(fact.id)}>
                   {fact.doc && isScan(fact.doc) ? <Image size={20} /> : <FileText size={20} />}
                   <b>{fact.text}</b>
-                  <small className="cut">{[fact.doc?.fileName, fact.source?.article].filter(Boolean).join(', ')}</small>
+                  <small className="cut">{[fact.doc?.fileName, ...fact.sources.map((s) => s.article)].filter(Boolean).join(', ')}</small>
                 </button>
               </li>
             ))}
@@ -94,15 +106,7 @@ export function Conclusion({ item, docs, loading, failure, reasoning, analyzing,
       <section>
         <h3>{t('ai.laws')}</h3>
         {sources.length === 0 && <p className="note"><CircleAlert size={18} />{t('ai.noLaws')}</p>}
-        <ul className="laws">
-          {sources.map((s) => (
-            <li key={`${s.law}${s.article}`}>
-              <b>{s.article}. {s.title}</b>
-              <p>{s.excerpt}</p>
-              <small>{s.law}{s.sourceUrl && <> <a href={s.sourceUrl} target="_blank" rel="noreferrer">{t('ai.openLaw')}</a></>}</small>
-            </li>
-          ))}
-        </ul>
+        <Laws sources={sources} />
       </section>
       {advice && <p className="fine">{advice}</p>}
     </div>

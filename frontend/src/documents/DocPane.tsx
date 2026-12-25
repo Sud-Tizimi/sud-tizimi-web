@@ -5,6 +5,7 @@ import { useAnalysis, useAnalyze, useDocFile, useDocText } from '@/api/queries';
 import type { Doc } from '@/api/types';
 import { download } from '@/cases/Files';
 import { isScan, Reading } from '@/cases/Conclusion';
+import { Laws } from '@/cases/Laws';
 import type { ReasonedFact } from '@/cases/reasoning';
 import { errorKey } from '@/lib/errors';
 import { locate, restoreNames } from '@/lib/text';
@@ -75,7 +76,7 @@ function TextView({ doc, facts, factId, onFact }: { doc: Doc; facts: ReasonedFac
     const text = data?.text ?? '';
     let end = 0;
     return facts
-      .map((f) => ({ id: f.id, range: locate(text, f.text) }))
+      .map((f) => ({ id: f.id, range: locate(text, f.text, f.asked) }))
       .filter((m): m is { id: string; range: [number, number] } => !!m.range)
       .sort((a, b) => a.range[0] - b.range[0])
       .filter((m) => { const free = m.range[0] >= end; if (free) end = m.range[1]; return free; });
@@ -165,11 +166,7 @@ function AnalysisView({ doc }: { doc: Doc }) {
       <dl className="extracted">
         {rows.map(([key, value]) => <div key={key}><dt>{t(`extracted.${key}`)}</dt><dd>{value}</dd></div>)}
       </dl>
-      <ul className="laws">
-        {(result.matchedSources ?? []).map((s) => (
-          <li key={s.law + s.article}><b>{s.article}. {s.title}</b><p>{s.excerpt}</p><small>{s.law}</small></li>
-        ))}
-      </ul>
+      <Laws sources={result.matchedSources ?? []} />
       <Button small onClick={run}>{t('ai.rerun')}</Button>
     </div>
   );

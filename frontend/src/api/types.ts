@@ -67,13 +67,28 @@ export interface Notice {
   at: string;
 }
 
+export interface Article {
+  law: string;
+  article: string;
+  title: string;
+  chapter: string;
+  text: string;
+  url: string;
+  amended: string | null;
+  edition: string;
+}
+
 export interface LegalSource {
   law: string;
   article: string;
   title: string;
   excerpt: string;
+  /** "FK:735": the code and the number, to read the whole article. */
+  sourceId?: string | null;
   sourceUrl?: string | null;
-  /** Facts whose wording this source was matched on. */
+  /** The situation in the case that calls for this article. */
+  reason?: string | null;
+  /** Facts that raised it. */
   factIds?: string[];
 }
 
@@ -81,6 +96,28 @@ export interface Fact {
   factId: string;
   statement: string;
   documentIds: string[];
+  /** Whose word it is; in a hearing record also who spoke, when, and to what question. */
+  role?: Voice | null;
+  speaker?: string | null;
+  time?: string | null;
+  answers?: string | null;
+}
+
+export type Voice = 'claimant' | 'respondent' | 'witness' | 'judge' | 'document' | 'other';
+export type QuestionStatus = 'agreed' | 'consented' | 'partly' | 'documented' | 'disputed' | 'claimed' | 'unproven';
+
+/** A question the judge has to settle; sides are fact ids. */
+export interface CaseQuestion {
+  name: string;
+  status: QuestionStatus;
+  yes: string[];
+  no: string[];
+  witnesses: string[];
+  /** "FK:257"; the texts are in the matched sources. */
+  articles?: string[];
+  amount?: string | null;
+  missing: string[];
+  note?: string | null;
 }
 
 export interface Amount {
@@ -106,7 +143,7 @@ export interface AnalysisResult {
   explanation?: string;
   confidencePercent?: number;
   humanReview?: { status: string; recommendation: string; risk: string };
-  factualSynthesis?: { facts: Fact[] } | null;
+  factualSynthesis?: { facts: Fact[]; questions?: CaseQuestion[] } | null;
   primaryConclusion?: string | null;
   typedAmounts?: Amount[];
   candidateLegalDomains?: Array<{ domain: string; confidence: number; rationale: string }>;
