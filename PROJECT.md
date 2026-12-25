@@ -244,6 +244,10 @@ faysal-ai/
 │       ├── i18n/                # uz.ts, ru.ts, en.ts
 │       └── styles/              # base (токены), shell, screens, case
 │
+├── pitch/                       # Питч для инвесторов: index.html открывается без сервера и интернета
+│   ├── src/                     # Слайды, стили, сцена, фото команды (team/), контакты (config.js)
+│   └── build.mjs                # node pitch/build.mjs собирает всё в один index.html
+│
 ├── presentation/                # Лендинг-презентация (HTML)
 │   └── index.html               # 1398 строк, slide-deck на узбекском для хакатона
 │                               # "Faysal AI — Sudyalar va fuqarolar uchun zamonaviy yordamchi"
