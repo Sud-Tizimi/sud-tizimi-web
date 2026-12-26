@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioLines, Loader2, Mic, Square, Users } from 'lucide-react';
+import { AudioLines, Loader2, Mic, Pause, Play, Square, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker } from 'react-router-dom';
 import { transcribe, useServices } from '@/api/queries';
@@ -28,6 +28,7 @@ export function Hearings() {
   const localDown = provider === 'local' && !!services && !services.speech;
 
   const [recorder, setRecorder] = useState<HearingRecorder | null>(null);
+  const [paused, setPaused] = useState(false);
   const [starting, setStarting] = useState(false);
   const [pending, setPending] = useState(0);
   const [missed, setMissed] = useState(0);
@@ -106,6 +107,7 @@ export function Hearings() {
       if (!here.current) return next.release(); // left the page while the browser was asking
       reset();
       active.current = next;
+      setPaused(false);
       setRecorder(next);
     } catch (e) {
       setError(microphoneErrorKey(e));
@@ -122,6 +124,11 @@ export function Hearings() {
     setSaved(false);
     // Pieces cut words in half. Reading it all again takes the local model seconds.
     if (provider === 'local') void recognise({ file, offset: 0 }, true);
+  };
+  const togglePause = (current: HearingRecorder) => {
+    if (paused) current.resume();
+    else current.pause();
+    setPaused(!paused);
   };
   const readFile = (file: File) => {
     reset();
@@ -154,11 +161,14 @@ export function Hearings() {
       <header className={`band stage ${recorder ? 'live' : ''}`}>
         <div className="stage-text">
           <h1>{recorder ? <Timer recorder={recorder} /> : t('hearing.title')}</h1>
-          <p>{t(recorder ? 'hearing.liveHint' : 'hearing.hint', { n: PIECE_SECONDS[provider] })}{recorder && provider === 'local' && ` ${t('hearing.liveVoices')}`}</p>
+          <p role={recorder ? 'status' : undefined}>{t(!recorder ? 'hearing.hint' : paused ? 'hearing.pausedHint' : 'hearing.liveHint', { n: PIECE_SECONDS[provider] })}{recorder && !paused && provider === 'local' && ` ${t('hearing.liveVoices')}`}</p>
           {mode === 'live' && (
             <div className="row">
               {recorder ? (
-                <Button kind="gold" icon={Square} onClick={() => void stop(recorder)}>{t('hearing.stop')}</Button>
+                <>
+                  <Button kind="gold" icon={Square} onClick={() => void stop(recorder)}>{t('hearing.stop')}</Button>
+                  <Button kind="glass" icon={paused ? Play : Pause} onClick={() => togglePause(recorder)}>{t(paused ? 'hearing.resume' : 'hearing.pause')}</Button>
+                </>
               ) : (
                 <Button kind="gold" icon={Mic} busy={starting} disabled={pending > 0} onClick={() => unlessUnsaved(() => void start())}>{t('hearing.start')}</Button>
               )}
@@ -220,7 +230,7 @@ export function Hearings() {
             onClear={() => unlessUnsaved(reset)}
           />
         ) : (
-          mode === 'live' && !error && pending === 0 && (
+          mode === 'live' && !error && pending === 0 && !(recorder && paused) && (
             <p className="hint"><AudioLines size={22} />{t(recorder ? 'hearing.firstWords' : 'hearing.howItWorks', { n: PIECE_SECONDS[provider] })}</p>
           )
         )}

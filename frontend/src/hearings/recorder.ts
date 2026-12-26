@@ -27,6 +27,8 @@ function record(stream: MediaStream) {
   const stopped = new Promise<void>((resolve) => recorder.addEventListener('stop', () => resolve(), { once: true }));
   recorder.start(1000);
   return {
+    pause: () => { if (recorder.state === 'recording') recorder.pause(); },
+    resume: () => { if (recorder.state === 'paused') recorder.resume(); },
     stop: async (name: string) => {
       if (recorder.state !== 'inactive') recorder.stop();
       await stopped;
@@ -42,20 +44,23 @@ function record(stream: MediaStream) {
  */
 export class HearingRecorder {
   private whole: ReturnType<typeof record>;
-  private piece: ReturnType<typeof record>;
+  /** Empty while paused. */
+  private piece: ReturnType<typeof record> | null;
   private pieceStart = 0;
-  private started = performance.now();
-  private timer: number;
+  /** When the current stretch began, or null while paused. */
+  private started: number | null = performance.now();
+  private recorded = 0; // ms, in the stretches before the last pause
+  private timer = 0;
   private context = new AudioContext();
   private analyser = this.context.createAnalyser();
   private samples = new Uint8Array(128);
 
-  private constructor(private stream: MediaStream, pieceMs: number, private onPiece: (piece: Piece) => void, onLost: () => void) {
+  private constructor(private stream: MediaStream, private pieceMs: number, private onPiece: (piece: Piece) => void, onLost: () => void) {
     this.analyser.fftSize = 256;
     this.context.createMediaStreamSource(stream).connect(this.analyser);
     this.whole = record(stream);
     this.piece = record(stream);
-    this.timer = window.setInterval(() => void this.cut(true), pieceMs);
+    this.cutRegularly();
     // Unplugged or forbidden in the middle: nothing more can be recorded.
     stream.getAudioTracks()[0]?.addEventListener('ended', () => {
       clearInterval(this.timer);
@@ -70,8 +75,9 @@ export class HearingRecorder {
     return new HearingRecorder(await navigator.mediaDevices.getUserMedia({ audio: ROOM }), pieceMs, onPiece, onLost);
   }
 
+  /** Length of the recording so far. Pauses are not in the audio, so they do not count. */
   get seconds(): number {
-    return (performance.now() - this.started) / 1000;
+    return (this.recorded + (this.started === null ? 0 : performance.now() - this.started)) / 1000;
   }
 
   /** Loudness right now, 0..1. */
@@ -80,9 +86,42 @@ export class HearingRecorder {
     return Math.min(1, this.samples.reduce((sum, v) => sum + v, 0) / this.samples.length / 110);
   }
 
+  private cutRegularly() {
+    clearInterval(this.timer);
+    this.timer = window.setInterval(() => void this.cut(true), this.pieceMs);
+  }
+
+  /** What was said before the pause is recognised at once. */
+  pause() {
+    if (this.started === null) return;
+    clearInterval(this.timer);
+    this.whole.pause();
+    this.recorded += performance.now() - this.started;
+    this.started = null;
+    void this.cut(false);
+    // The browser itself hands out silence now, whatever else listens to the stream.
+    this.listen(false);
+  }
+
+  resume() {
+    if (this.started !== null) return;
+    this.listen(true);
+    this.whole.resume();
+    this.started = performance.now();
+    this.pieceStart = this.seconds;
+    this.piece = record(this.stream);
+    this.cutRegularly();
+  }
+
+  private listen(on: boolean) {
+    this.stream.getAudioTracks().forEach((track) => { track.enabled = on; });
+  }
+
   private async cut(restart: boolean) {
     const done = this.piece;
+    if (!done) return;
     const offset = this.pieceStart;
+    this.piece = null;
     // Restart first: nothing said between two pieces may be lost.
     if (restart) {
       this.pieceStart = this.seconds;
