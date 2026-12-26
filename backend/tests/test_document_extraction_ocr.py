@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -17,7 +18,8 @@ from app.services.ai_law.document_loader import (
     extract_text_for_analysis,
 )
 
-from app.services.ocr.engine import OcrEngine, OcrOutput, OcrUnavailable, _StubBackend, _TesseractBackend
+from app.services.ocr import engine as ocr
+from app.services.ocr.engine import OcrEngine, OcrOutput, OcrUnavailable, _IndraBackend, _StubBackend, _TesseractBackend
 
 
 def _font() -> ImageFont.FreeTypeFont:
@@ -184,3 +186,52 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(OcrUnavailable):
             self._engine(_StubBackend("uzb")).recognize("scan.png")
         self.assertFalse(self._engine(SimpleNamespace(name="tesseract", complete=False)).is_real)
+
+
+def _line(text: str, top: int, conf: float = 0.9) -> SimpleNamespace:
+    return SimpleNamespace(text=text, conf=conf, box=[10, top, 90, top + 10])
+
+
+class IndraTests(unittest.TestCase):
+    """The main reader, and Tesseract behind it."""
+
+    def _read(self, ocr_page) -> OcrOutput:
+        backend = _IndraBackend.__new__(_IndraBackend)
+        backend.lang, backend._lock = "uzb", threading.Lock()
+        backend._model = SimpleNamespace(ocr=ocr_page)
+        engine = OcrEngine()
+        engine._current_backend = lambda *_args, **_kwargs: backend
+        spare = SimpleNamespace(name="tesseract", wants_preprocess=False, run=lambda _path: OcrOutput(text="zaxira", engine="tesseract"))
+        with tempfile.TemporaryDirectory() as folder, patch.object(ocr, "_TesseractBackend", lambda _lang: spare):
+            photo = Path(folder) / "scan.png"
+            Image.new("RGB", (100, 200), "white").save(photo)
+            return engine.recognize(photo)
+
+    def test_lines_paragraphs_and_the_letter_of_soum(self) -> None:
+        lines = [_line("ТИЛХАТ", 10), _line("Мен 45 000 000 сӱм", 50), _line("қарз олдим.", 62), _line("###", 74, conf=0.1)]
+        out = self._read(lambda _image: SimpleNamespace(lines=lines))
+        self.assertEqual((out.engine, out.text), ("indra", "ТИЛХАТ\n\nМен 45 000 000 сўм\nқарз олдим."))
+        self.assertEqual(out.boxes[0]["bbox"], [0.1, 0.05, 0.9, 0.1])
+
+    def test_tesseract_reads_when_indra_breaks_or_finds_nothing(self) -> None:
+        def broken(_image):
+            raise RuntimeError("model")
+
+        for page in (broken, lambda _image: SimpleNamespace(lines=[])):
+            self.assertEqual(self._read(page).engine, "tesseract")
+
+    def test_case_documents_never_go_to_the_cloud(self) -> None:
+        for provider in ("gemini", "auto", "indra", "tesseract"):
+            settings = SimpleNamespace(ocr_provider=provider, gemini_api_key="key", ocr_gemini_model="m")
+            with patch.object(ocr, "_settings", settings), patch.object(ocr, "_build_backend", side_effect=lambda _lang, cfg: cfg["ocr_provider"]):
+                self.assertIn(OcrEngine()._current_backend("uzb", local_only=True), ("indra", "tesseract"))
+
+    @unittest.skipUnless((ocr._INDRA_MODEL / "rec.onnx").exists(), "run scripts/get_ocr_model.py")
+    def test_the_real_model_reads_a_page(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            photo = Path(folder) / "scan.jpg"
+            photo.write_bytes(_text_image("JPEG"))
+            out = _IndraBackend("eng").run(str(photo))
+        self.assertIn("DEBT CONTRACT REVIEW", out.text)
+        self.assertIn("1500000", out.text)
+

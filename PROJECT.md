@@ -887,7 +887,7 @@ alembic history             # история
 
 | Var | Default | Назначение |
 |---|---|---|
-| `OCR_PROVIDER` | `auto` | `auto` \| `gemini` \| `paddle` \| `tesseract` \| `stub` |
+| `OCR_PROVIDER` | `indra` | `indra` (локально, Tesseract запасной) \| `tesseract` \| `paddle` \| `gemini` \| `auto` \| `stub` |
 | `OCR_LANG` | `uzb+uzb_cyrl+rus+eng` | Tesseract multi-lang |
 | `OCR_MIN_CONFIDENCE` | `0.5` | Фильтр boxes |
 | `TESSERACT_CMD` | (пусто) | Путь к tesseract binary (auto-detect) |
@@ -963,7 +963,8 @@ VITE_API_URL=                # пусто → Vite proxy /api → :8000
 - Python 3.12+
 - Node.js 18+ (Vite 5 требует ≥18)
 - MySQL 8.x
-- (Опционально) Tesseract OCR: `brew install tesseract tesseract-lang` (macOS) или `apt install tesseract-ocr tesseract-ocr-uzb tesseract-ocr-rus tesseract-ocr-eng` (Linux).
+- Indra OCR: модель (85 МБ) скачивает `backend/run.sh` при первом запуске, вручную `backend/.venv/bin/python backend/scripts/get_ocr_model.py`. Веса бесплатны для компаний с инвестициями и выручкой до $5 млн.
+- (Опционально) Tesseract OCR, запасной: `brew install tesseract tesseract-lang` (macOS) или `apt install tesseract-ocr tesseract-ocr-uzb tesseract-ocr-rus tesseract-ocr-eng` (Linux).
 
 ### 18.2. Backend
 

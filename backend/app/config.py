@@ -74,8 +74,8 @@ class Settings(BaseSettings):
 
     # ----- Phase D additions (OCR — ported from UDIP) -----
 
-    # OCR provider priority. ``auto`` (default) tries Gemini → Paddle → Tesseract → Stub.
-    ocr_provider: str = "auto"  # auto | gemini | paddle | tesseract | stub
+    # ``indra`` stays on this computer, with Tesseract as the spare. ``auto`` uses Gemini when it has a key.
+    ocr_provider: str = "indra"  # indra | tesseract | paddle | gemini | auto | stub
     ocr_lang: str = "uzb+uzb_cyrl+rus+eng"
     ocr_min_confidence: float = 0.5
     tesseract_cmd: str = ""  # absolute path to tesseract binary (auto-detect if empty)
@@ -125,7 +125,7 @@ class Settings(BaseSettings):
     @field_validator("ocr_provider")
     @classmethod
     def _validate_ocr_provider(cls, v: str) -> str:
-        allowed = {"auto", "gemini", "paddle", "tesseract", "stub"}
+        allowed = {"auto", "indra", "gemini", "paddle", "tesseract", "stub"}
         v_lower = v.lower().strip()
         if v_lower not in allowed:
             raise ValueError(f"ocr_provider must be one of {allowed}, got {v!r}")
