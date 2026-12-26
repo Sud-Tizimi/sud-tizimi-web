@@ -76,7 +76,7 @@ class Settings(BaseSettings):
 
     # OCR provider priority. ``auto`` (default) tries Gemini → Paddle → Tesseract → Stub.
     ocr_provider: str = "auto"  # auto | gemini | paddle | tesseract | stub
-    ocr_lang: str = "uzb+rus+eng"
+    ocr_lang: str = "uzb+uzb_cyrl+rus+eng"
     ocr_min_confidence: float = 0.5
     tesseract_cmd: str = ""  # absolute path to tesseract binary (auto-detect if empty)
     tessdata_dir: str = ""  # TESSDATA_PREFIX override

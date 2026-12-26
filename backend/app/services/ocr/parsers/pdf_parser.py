@@ -22,7 +22,30 @@ except Exception:  # pragma: no cover
     _HAS_FITZ = False
 
 _MIN_TEXT_CHARS = 12
+# A page that is mostly a picture with this little text is a scan with a stamp
+# or a "Scanned with CamScanner" line. More text is a scan somebody already read.
+_STAMP_CHARS = 200
+_PICTURE_SHARE = 0.5
 _RENDER_DPI = 200
+
+
+def _picture_share(page) -> float:
+    """How much of the page its largest picture covers, 0..1."""
+    area = abs(page.rect.width * page.rect.height) or 1.0
+    shown = (fitz.Rect(info["bbox"]) & page.rect for info in page.get_image_info())
+    return max((abs(rect.width * rect.height) / area for rect in shown if not rect.is_empty), default=0.0)
+
+
+def is_scan(page, text: str) -> bool:
+    return len(text) < _MIN_TEXT_CHARS or (len(text) < _STAMP_CHARS and _picture_share(page) >= _PICTURE_SHARE)
+
+
+def has_scans(content: bytes) -> bool:
+    """Whether some page keeps its words in a picture. Blank pages do not count."""
+    if not _HAS_FITZ:
+        return False
+    with fitz.open(stream=content, filetype="pdf") as doc:
+        return any(_picture_share(page) >= _PICTURE_SHARE and is_scan(page, page.get_text("text").strip()) for page in doc)
 
 
 class PdfParser(BaseParser):
@@ -54,7 +77,7 @@ class PdfParser(BaseParser):
                 width=float(rect.width),
                 height=float(rect.height),
             )
-            if len(text) < _MIN_TEXT_CHARS:
+            if is_scan(page, text):
                 parsed.needs_ocr = True
                 img_path = render_root / f"{stem}_p{i + 1}.png"
                 try:

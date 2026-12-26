@@ -5,11 +5,13 @@ import re
 
 from app.services.ai_law.uzbek import normalize
 
-_CURRENCY = r"(?:so'?m|sum|uzs)[a-z']*"
+# "summa" is a word about money, not the currency.
+_CURRENCY = r"(?:so'?m|sum(?!m)|uzs)[a-z']*"
+_FOREIGN = re.compile(r"\s*(?:aqsh\s+|ssha\s+)?(?:dollar|yevro|evro|rubl|usd|eur|\$|€)")
 # "45 000 000 so'm", "45 mln so'm"; millions need no currency in speech.
 _DIGITS = re.compile(
-    rf"(?<![\d.,])(\d{{1,3}}(?:[ .,]\d{{3}})+|\d+(?:[.,]\d+)?)\s*"
-    rf"(?:(mln|million|milliard|mlrd)[a-z']*|(ming|tisyach)?[a-z]*\s*{_CURRENCY})"
+    rf"(?<![\d.,])(\d{{1,3}}(?:[ .,]\d{{3}})+(?:[.,]\d{{2}}(?!\d))?|\d+(?:[.,]\d+)?)\s*"
+    rf"(?:(mln|million|milliard|mlrd)[a-z']*|(?:(ming|tisyach)[a-z']*\s*)?{_CURRENCY})"
 )
 _SCALE = {"ming": 10**3, "tisyach": 10**3, "mln": 10**6, "million": 10**6, "milliard": 10**9, "mlrd": 10**9}
 _NUMBERS = """1 bir один одна|2 ikki два две|3 uch три|4 to'rt четыре|5 besh пять|6 olti шесть|7 yetti семь|8 sakkiz восемь
@@ -34,8 +36,12 @@ _WORDS = re.compile(
 def money_in(sentence: str) -> list[int]:
     """Every sum in the sentence, in so'm, in order."""
     text = " ".join(normalize(sentence).split())
-    found = [(m.start(), _from_digits(m[1], m[2] or m[3])) for m in _DIGITS.finditer(text)]
-    found += [(m.start(), _from_words(m[1].split())) for m in _WORDS.finditer(text) if m[2] or re.search("mil|mln|mlrd", m[1])]
+    ours = lambda m: not _FOREIGN.match(text, m.end())  # noqa: E731
+    found = [(m.start(), _from_digits(m[1], m[2] or m[3])) for m in _DIGITS.finditer(text) if ours(m)]
+    found += [
+        (m.start(), _from_words(m[1].split()))
+        for m in _WORDS.finditer(text) if (m[2] or re.search("mil|mln|mlrd", m[1])) and ours(m)
+    ]
     return [value for _, value in sorted(found) if value > 0]
 
 
@@ -45,9 +51,13 @@ def spell(value: int) -> str:
 
 
 def _from_digits(number: str, scale: str | None) -> int:
-    if scale:
-        return round(float(number.replace(" ", "").replace(",", ".")) * _SCALE[scale])
-    return int(re.sub(r"\D", "", number)) if re.fullmatch(r"\d{1,3}(?:[ .,]\d{3})+|\d+", number) else 0
+    grouped = re.fullmatch(r"(\d{1,3}(?:[ .,]\d{3})+)(?:[.,]\d{2})?", number)
+    if not scale:
+        return int(re.sub(r"\D", "", grouped[1] if grouped else number)) if grouped or number.isdigit() else 0
+    # "45.000 ming" counts in thousands, "1.500 mln" is one and a half.
+    if grouped and (_SCALE[scale] == 1000 or len(re.findall(r"[.,]\d{3}", grouped[1])) > 1):
+        return int(re.sub(r"\D", "", grouped[1])) * _SCALE[scale]
+    return round(float(number.replace(" ", "").replace(",", ".")) * _SCALE[scale])
 
 
 def _from_words(words: list[str]) -> int:

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Bell } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { useCases, useNotices, useReadNotice } from '@/api/queries';
+import { refreshCase, useCases, useNotices, useReadNotice } from '@/api/queries';
 import { useWhen } from '@/i18n';
 import { Button, IconButton, useDismiss } from '@/ui';
 
@@ -37,6 +37,7 @@ export function Notices() {
               onClick={() => {
                 if (!n.read) read.mutate(n.id);
                 setOpen(false);
+                void refreshCase(n.caseId);
                 navigate(`/cases/${n.caseId}`);
               }}
             >

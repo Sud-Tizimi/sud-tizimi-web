@@ -15,7 +15,7 @@ export function ReadScan() {
   const { t } = useTranslation();
   const [file, setFile] = useState<File | null>(null);
   const [copied, setCopied] = useState(false);
-  const [lang, setLang] = useState('uzb+rus+eng');
+  const [lang, setLang] = useState('uzb+uzb_cyrl+rus+eng');
   const read = useMutation({ mutationFn: (next: File) => recognize(next, lang) });
 
   const pages = read.data ?? [];
@@ -38,8 +38,8 @@ export function ReadScan() {
           <>
             <div className="toolbar">
               <select className="input small" aria-label={t('scan.language')} value={lang} onChange={(e) => setLang(e.target.value)}>
-                <option value="uzb+rus+eng">{t('scan.anyLanguage')}</option>
-                <option value="uzb">{t('speech.Uzbek')}</option>
+                <option value="uzb+uzb_cyrl+rus+eng">{t('scan.anyLanguage')}</option>
+                <option value="uzb+uzb_cyrl">{t('speech.Uzbek')}</option>
                 <option value="rus">{t('speech.Russian')}</option>
                 <option value="eng">{t('speech.English')}</option>
               </select>

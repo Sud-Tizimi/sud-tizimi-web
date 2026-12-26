@@ -18,6 +18,7 @@ from app.api.schemas.ocr import (
     OcrResultOut,
 )
 from app.services import ocr_service
+from app.services.ocr.engine import OcrUnavailable
 
 router = APIRouter(prefix="/ocr", tags=["ocr"], dependencies=[Depends(get_current_user)])
 
@@ -72,6 +73,8 @@ async def ocr_image(
         tmp_path = tmp.name
     try:
         out = await ocr_service.recognize_image(tmp_path, lang=lang)
+    except OcrUnavailable as exc:
+        raise HTTPException(status_code=503, detail="ocr_language_missing") from exc
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
@@ -104,6 +107,8 @@ async def ocr_process(
         tmp_path = tmp.name
     try:
         result = await ocr_service.process_document(tmp_path, ext, lang=lang)
+    except OcrUnavailable as exc:
+        raise HTTPException(status_code=503, detail="ocr_language_missing") from exc
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 

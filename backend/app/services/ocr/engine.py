@@ -32,6 +32,10 @@ _log = logging.getLogger(__name__)
 _settings = get_settings()
 
 
+class OcrUnavailable(RuntimeError):
+    """No engine on this computer reads the language asked for."""
+
+
 @dataclass
 class OcrOutput:
     text: str = ""
@@ -117,7 +121,10 @@ class _TesseractBackend:
 
         pytesseract.get_tesseract_version()
 
-        self.lang = self._installed_langs(pytesseract, _resolve_tess_lang(lang))
+        wanted = _resolve_tess_lang(lang)
+        self.lang = self._installed_langs(pytesseract, wanted)
+        # Read with what there is, but say so: Cyrillic read as English is gibberish.
+        self.complete = self.lang == wanted
         self._pt = pytesseract
         self._config = ""
 
@@ -177,7 +184,7 @@ class _TesseractBackend:
             output_type=self._pt.Output.DICT,
         )
         boxes: list[dict] = []
-        texts: list[str] = []
+        lines: dict[tuple, list[str]] = {}
         confs: list[float] = []
         n = len(data.get("text", []))
         for i in range(n):
@@ -191,10 +198,19 @@ class _TesseractBackend:
                              round((x + w) / iw, 4), round((y + h) / ih, 4)],
                     "confidence": round(conf, 4),
                 })
-                texts.append(text)
+                # Sparse mode calls every line a block of its own.
+                paragraph = (0, 0) if psm == 11 else (data["block_num"][i], data["par_num"][i])
+                line = (paragraph, data["block_num"][i], data["par_num"][i], data["line_num"][i])
+                lines.setdefault(line, []).append(text)
                 confs.append(conf)
+        read, previous = "", None
+        for (paragraph, *_), words in lines.items():
+            if read:
+                read += "\n" if paragraph == previous else "\n\n"
+            read += " ".join(words)
+            previous = paragraph
         return OcrOutput(
-            text=" ".join(texts),
+            text=read,
             boxes=boxes,
             confidence=(sum(confs) / len(confs)) if confs else 0.0,
             engine=self.name,
@@ -350,7 +366,10 @@ class OcrEngine:
         """Recognise text in a single image."""
         lang = lang or _settings.ocr_lang
         backend = self._current_backend(lang, local_only=local_only)
-        path = str(image_path)
+        if isinstance(backend, _StubBackend):
+            # An empty page would look like an empty document.
+            raise OcrUnavailable(lang)
+        path = original = str(image_path)
         if preprocess and getattr(backend, "wants_preprocess", True):
             path = preprocess_image(path)
         try:
@@ -358,11 +377,15 @@ class OcrEngine:
         except Exception as exc:  # pragma: no cover
             _log.error("OCR run failed on %s: %s", path, exc)
             return OcrOutput(engine=getattr(backend, "name", "stub"), lang=lang)
+        finally:
+            if path != original:  # a readable copy of somebody's document
+                Path(path).unlink(missing_ok=True)
 
     @property
     def is_real(self) -> bool:
-        """True if a real (non-stub) backend is active for the default lang."""
-        return not isinstance(self._current_backend(_settings.ocr_lang), _StubBackend)
+        """True if a real (non-stub) backend reads every default language."""
+        backend = self._current_backend(_settings.ocr_lang)
+        return not isinstance(backend, _StubBackend) and getattr(backend, "complete", True)
 
     @property
     def active_engine(self) -> str:

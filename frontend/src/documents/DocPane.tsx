@@ -138,7 +138,7 @@ function AnalysisView({ doc }: { doc: Doc }) {
   const analyze = useAnalyze('documents', doc.id);
   const run = () => analyze.mutate(undefined, { onError: toastUnlessStored });
 
-  if (analyze.isPending) return <div className="doc-body"><Reading docs={[doc]} /></div>;
+  if (analyze.isPending || data?.running) return <div className="doc-body"><Reading docs={[doc]} /></div>;
   if (isPending) return <div className="doc-body"><Bones /></div>;
   const result = data?.status === 'done' ? data.result : null;
   if (!result) {

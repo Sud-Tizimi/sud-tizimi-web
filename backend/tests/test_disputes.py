@@ -107,6 +107,97 @@ class DisputeTests(unittest.TestCase):
         self.assertEqual(synthesis.candidate_legal_domains[0].domain, "tax")
 
 
+def after_claim(words: str, claim: str = CLAIM) -> AICaseFactualSynthesis:
+    """The claim, then one answer of the respondent in court."""
+    return synthesize_case_locally([paper("claim", claim), hearing([("Sudya", "Javobgar, nima deysiz?"), ("Javobgar", words)])])
+
+
+class MeaningTests(unittest.TestCase):
+    """What was said must never turn into its opposite."""
+
+    def test_a_denial_of_the_loan_is_never_an_admission(self) -> None:
+        for words in (
+            "Men qarz olganim yo'q.", "Men undan pulni olganim yo'q.", "Men hech qachon qarz olgan emasman.",
+            "Мен қарз олганим йўқ.", "Men undan qarz olmadim.", "Я не занимал у него денег.",
+        ):
+            self.assertEqual(question(after_claim(words), "Qarz berilganmi?").status, "disputed", words)
+
+    def test_not_repaid_is_not_repaid(self) -> None:
+        for words in ("Qarzni qaytarganim yo'q.", "Я не возвращал долг.", "Долг так и не был возвращён мной."):
+            self.assertEqual(question(after_claim(words), "Qarz qaytarilganmi?").status, "unproven", words)
+
+    def test_repaid_stays_repaid_next_to_another_negative(self) -> None:
+        for words in (
+            "Pulni to'liq qaytarganman, lekin u menga tilxatni qaytarib bermadi.",
+            "Da'vogar qarz qaytarilmagan deydi, lekin men hammasini qaytarganman.",
+            "Я не согласен, я всё вернул в августе.", "Я вернул долг через неделю после займа.",
+            "Я несколько раз возвращал деньги, всего вернул 45 000 000 сум.",
+        ):
+            self.assertEqual(question(after_claim(words), "Qarz qaytarilganmi?").status, "disputed", words)
+
+    def test_the_claimant_confirms_a_part(self) -> None:
+        for claim in (
+            "DA'VO ARIZASI\nJavobgar mendan 50 000 000 so'm qarz oldi. Javobgar 20 000 000 so'm qaytardi, qolgan 30 000 000 so'mni qaytarmadi.",
+            "DA'VO ARIZASI\nJavobgar mendan 50 000 000 so'm qarz oldi. Javobgar 20 000 000 so'm qaytardi. Qolgan 30 000 000 so'mni qaytarmadi.",
+        ):
+            repaid = question(synthesize_case_locally([paper("claim", claim)]), "Qarz qaytarilganmi?")
+            self.assertEqual((repaid.status, repaid.amount, repaid.note), ("agreed", "20 000 000 so'm", "Qolgan qarz 30 000 000 so'm."))
+            everything = question(after_claim("Men hammasini qaytarganman.", claim), "Qarz qaytarilganmi?")
+            self.assertEqual((everything.status, everything.amount, everything.note), ("disputed", "30 000 000 so'm", None))
+
+    def test_a_retold_word_is_nobodys_admission(self) -> None:
+        synthesis = synthesize_case_locally([paper("claim", CLAIM.replace("qaytarilmadi", "berilmadi") + " Javobgar pulni qaytardim deydi.")])
+        self.assertNotIn("agreed", [q.status for q in synthesis.questions])
+
+    def test_forced_absence_is_not_misconduct(self) -> None:
+        for claim in (
+            "DA'VO ARIZASI\nMeni ishdan bo'shatishdi. Ishga tiklashni va majburiy progul kunlari uchun ish haqini so'rayman.",
+            "ИСКОВОЕ ЗАЯВЛЕНИЕ\nМеня уволили. Прошу взыскать зарплату за время вынужденного прогула.",
+            "DA'VO ARIZASI\nMehnat intizomini buzganlik uchun meni ishdan bo'shatishdi.",
+        ):
+            synthesis = synthesize_case_locally([paper("claim", claim), paper("answer", "E'TIROZ\nDa'vogar ishga kechikib kelgan.")])
+            self.assertEqual(question(synthesis, "Xodim mehnat intizomini buzganmi?").status, "claimed", claim)
+
+    def test_whose_word_an_objection_is(self) -> None:
+        for title, role in (
+            ("DA'VO ARIZASIGA E'TIROZ", "respondent"), ("ВОЗРАЖЕНИЕ\nна исковое заявление", "respondent"),
+            ("E'TIROZ\nDa'vogarning da'vo arizasi bilan tanishib chiqdim.", "respondent"), ("DA'VO ARIZASIGA\nE'TIROZ", "respondent"),
+            ("Sud ajrimi\nDa'vogarning da'vo arizasi ko'rib chiqildi.", "document"),
+            ("ИСКОВОЕ ЗАЯВЛЕНИЕ", "claimant"), ("Даъво аризаси", "claimant"),
+        ):
+            self.assertEqual(read(paper("a", f"{title}\nMen qarzni qaytarganman.")).statements[-1].role, role, title)
+
+
+class SubjectTests(unittest.TestCase):
+    def test_damage_and_defects_are_not_loans_or_marriages(self) -> None:
+        for text in (
+            "ИСКОВОЕ ЗАЯВЛЕНИЕ\nОтветчик затопил квартиру. Ответчик долгое время уклоняется от возмещения и ничего не платил.",
+            "ИСКОВОЕ ЗАЯВЛЕНИЕ\nЯ купил телефон, обнаружился брак экрана.",
+            "DA'VO ARIZASI\nJavobgar mashinamga zarar yetkazdi. Mashinani tuzatish uchun qarz oldim.",
+        ):
+            self.assertEqual(synthesize_case_locally([paper("claim", text)]).candidate_legal_domains[0].domain, "unknown", text)
+        divorce = synthesize_case_locally([paper("claim", "ИСКОВОЕ ЗАЯВЛЕНИЕ\nПрошу расторгнуть брак с ответчиком.")])
+        self.assertEqual(divorce.candidate_legal_domains[0].domain, "family")
+
+    def test_the_deadline_is_found_however_it_is_written(self) -> None:
+        gap = "Qarzni qaytarish muddati aniqlanmadi."
+        for words, missing in (
+            ("Qarzni 2024-yil 5-sentabrgacha qaytarishi kerak edi.", False), ("Обязался вернуть долг до 5 сентября 2024 года.", False),
+            ("Qarzni 10.09.2025 gacha qaytaradi.", False), ("Ariza 10.09.2025 kuni berildi.", True),
+        ):
+            synthesis = synthesize_case_locally([paper("claim", f"DA'VO ARIZASI\nJavobgar mendan qarz oldi. {words}")])
+            self.assertEqual(gap in synthesis.uncertainties, missing, words)
+
+
+class OddFileTests(unittest.TestCase):
+    def test_a_receipt_or_a_long_table_does_not_break_the_case(self) -> None:
+        receipt = "Guruch 2 kg\nGo'sht 1 kg\nSabzi 1 kg\nPiyoz 1 kg"
+        bank = "\n".join(f"05.03.2025 to'lov {n} raqamli hisobdan 4500000 so'm kirim" for n in range(200))
+        glued = " ".join(f"to'lov {n} raqamli hisobdan 4500000 so'm kirim" for n in range(300))
+        synthesis = synthesize_case_locally([paper("claim", CLAIM), paper("shop", receipt), paper("bank", bank), paper("glued", glued)])
+        self.assertEqual({i for fact in synthesis.facts for i in fact.document_ids}, {"claim", "shop", "bank", "glued"})
+
+
 class MoneyTests(unittest.TestCase):
     def test_reads_digits_and_words(self) -> None:
         for text, value in (
@@ -115,6 +206,14 @@ class MoneyTests(unittest.TestCase):
         ):
             self.assertEqual(money_in(text), [value], text)
         self.assertEqual(money_in("2025-yil 10-martda ikki marta keldi"), [])
+
+    def test_years_and_foreign_money_are_not_sums_in_soum(self) -> None:
+        for text, values in (
+            ("В 2024 году сумма долга составила 50 000 000 сум.", [50_000_000]), ("2024 yil summasi 50 000 000 so'm", [50_000_000]),
+            ("2 million AQSH dollari qarz oldi", []), ("ikki million dollar", []), ("50 000 000,00 so'm", [50_000_000]),
+            ("45.000 ming so'm", [45_000_000]), ("1.500.000 ming so'm", [1_500_000_000]), ("1.500 mln so'm", [1_500_000]),
+        ):
+            self.assertEqual(money_in(text), values, text)
 
 
 if __name__ == "__main__":

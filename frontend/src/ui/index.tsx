@@ -54,6 +54,12 @@ export function SearchBox({ className = '', ...rest }: InputHTMLAttributes<HTMLI
 
 export function Dialog({ open, title, text, onClose, children, actions }: { open: boolean; title: string; text?: ReactNode; onClose: () => void; children?: ReactNode; actions: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pressedOutside = useRef(false);
+  /** The dialog's own margin has the same target as the backdrop, so only the place tells. */
+  const outside = (e: { target: EventTarget; clientX: number; clientY: number }) => {
+    const r = ref.current!.getBoundingClientRect();
+    return e.target === ref.current && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
   useEffect(() => {
     const el = ref.current!;
     if (open && !el.open) el.showModal();
@@ -61,7 +67,7 @@ export function Dialog({ open, title, text, onClose, children, actions }: { open
   }, [open]);
   // In the body, so it never inherits colours or stacking from where it was opened.
   return createPortal(
-    <dialog ref={ref} aria-label={title} onClose={onClose} onClick={(e) => e.target === ref.current && onClose()}>
+    <dialog ref={ref} aria-label={title} onClose={onClose} onPointerDown={(e) => { pressedOutside.current = outside(e); }} onClick={(e) => pressedOutside.current && outside(e) && onClose()}>
       <h2>{title}</h2>
       {text && <p>{text}</p>}
       {children}
@@ -221,15 +227,15 @@ export function Mark({ closed, size }: { closed?: boolean; size?: number }) {
 // --- Toasts ---------------------------------------------------------------
 
 interface ToastState {
-  items: Array<{ id: number; text: string; bad: boolean }>;
+  items: Array<{ id: number; text: string; bad: boolean; about?: string }>;
 }
 const useToasts = create<ToastState>(() => ({ items: [] }));
 let nextId = 0;
 
-/** For results with no place of their own on screen. ``key`` is a translation key. */
-export function toast(key: string, bad = false) {
+/** For results with no place of their own on screen. ``key`` is a translation key, ``about`` a file name. */
+export function toast(key: string, bad = false, about?: string) {
   const id = (nextId += 1);
-  useToasts.setState((s) => ({ items: [...s.items.slice(-2), { id, text: key, bad }] }));
+  useToasts.setState((s) => ({ items: [...s.items.slice(-2), { id, text: key, bad, about }] }));
   setTimeout(() => useToasts.setState((s) => ({ items: s.items.filter((i) => i.id !== id) })), bad ? 6000 : 3200);
 }
 
@@ -245,7 +251,7 @@ export function Toasts() {
   const items = useToasts((s) => s.items);
   return (
     <div className="toasts" role="status">
-      {items.map((i) => <p key={i.id} className={i.bad ? 'bad' : ''}>{t(i.text)}</p>)}
+      {items.map((i) => <p key={i.id} className={i.bad ? 'bad' : ''}>{i.about && `${i.about}: `}{t(i.text)}</p>)}
     </div>
   );
 }

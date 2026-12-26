@@ -646,7 +646,7 @@ ASRTranscriptionResponse {
 3. **Tesseract** — через `pytesseract`, легче. Пробует 3 PSM-варианта (3, 6, 11) и берёт лучший по сумме confidence. С авто-бинаризацией (Otsu + upscale) и handwriting-усилением (denoise + sharpen).
 4. **Stub** — заглушка, всегда возвращает пустоту с предупреждением в логе.
 
-`OCR_LANG=uzb+rus+eng` по умолчанию (Tesseract поддерживает multi-lang через `+`).
+`OCR_LANG=uzb+uzb_cyrl+rus+eng` по умолчанию (Tesseract поддерживает multi-lang через `+`).
 
 ### 12.3. Унифицированный output
 
@@ -888,7 +888,7 @@ alembic history             # история
 | Var | Default | Назначение |
 |---|---|---|
 | `OCR_PROVIDER` | `auto` | `auto` \| `gemini` \| `paddle` \| `tesseract` \| `stub` |
-| `OCR_LANG` | `uzb+rus+eng` | Tesseract multi-lang |
+| `OCR_LANG` | `uzb+uzb_cyrl+rus+eng` | Tesseract multi-lang |
 | `OCR_MIN_CONFIDENCE` | `0.5` | Фильтр boxes |
 | `TESSERACT_CMD` | (пусто) | Путь к tesseract binary (auto-detect) |
 | `TESSDATA_DIR` | (пусто) | TESSDATA_PREFIX override |

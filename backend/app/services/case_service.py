@@ -33,6 +33,7 @@ from ..core.enums import (
     NotificationKind,
     UserRole,
 )
+from ..db.models.activity import ActivityEvent
 from ..db.models.case import Case
 from ..db.models.user import User
 from . import activity_service, notification_service
@@ -226,6 +227,14 @@ async def delete_case(
             status_code=409,
             detail="case_locked:only_draft_or_uploaded_can_be_deleted",
         )
+    # A reopened case is a draft again, but a judge has already worked on it.
+    submitted = await session.execute(
+        select(ActivityEvent.id)
+        .where(ActivityEvent.case_id == case.id, ActivityEvent.type == ActivityType.CASE_SUBMITTED)
+        .limit(1)
+    )
+    if submitted.first() is not None:
+        raise HTTPException(status_code=409, detail="case_was_submitted")
 
     await session.delete(case)
     await session.flush()
@@ -320,6 +329,8 @@ async def return_case(
         type=ActivityType.CASE_RETURNED,
         actor_id=actor.id,
         message_key="activity.case_returned",
+        # The case forgets the reason on the next submit; the history keeps it.
+        meta={"reason": reason},
     )
     await notification_service.notify(
         session,
@@ -334,8 +345,7 @@ async def return_case(
 async def reopen_case(
     session: AsyncSession, *, case_id: str, actor: User
 ) -> Case:
-    """approved|returned → draft. Reserved for Phase B UI; the endpoint is
-    exposed now so the router surface is stable.
+    """approved|returned → draft, on the record and with a word to the assistant.
 
     The judge (whoever returned or approved the case) is the only one who
     can revert the workflow to ``draft``.
@@ -347,7 +357,22 @@ async def reopen_case(
         raise HTTPException(status_code=409, detail="invalid_transition")
 
     case.status = CaseStatus.DRAFT
-    case.return_reason = None
     case.updated_at = datetime.utcnow()
     await session.flush()
+
+    # The enums have no kind of their own for this; the message says what it is.
+    await activity_service.record_event(
+        session,
+        case_id=case.id,
+        type=ActivityType.CASE_EDITED,
+        actor_id=actor.id,
+        message_key="activity.case_reopened",
+    )
+    await notification_service.notify(
+        session,
+        recipient_id=case.assistant_id,
+        case_id=case.id,
+        kind=NotificationKind.CASE_RETURNED_TO_ASSISTANT,
+        message_key="notification.case_reopened",
+    )
     return case

@@ -21,7 +21,7 @@ function EditCase({ id }: { id: string }) {
   const { t } = useTranslation();
   const me = useMe();
   const { data, isError, error } = useCase(id);
-  if (isError) return <Empty icon={Lock} title={t(errorKey(error))} />;
+  if (isError && !data) return <Empty icon={Lock} title={t(errorKey(error))} />;
   if (!data) return <div className="wrap"><Bones /></div>;
   if (!can.edit(data, me)) return <Empty icon={Lock} title={t('error.locked')} />;
   return <Form initial={data} />;

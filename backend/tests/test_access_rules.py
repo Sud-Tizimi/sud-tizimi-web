@@ -186,6 +186,48 @@ class AccessRulesTests(unittest.TestCase):
             detach = self.client.post(f"/api/documents/{document_id}/detach", headers=headers)
             self.assertEqual((delete_.status_code, detach.status_code), (409, 409))
 
+    def test_a_returned_case_keeps_the_reason_in_its_history(self) -> None:
+        case_id = self._case()
+        path = f"/api/cases/{case_id}"
+        self._upload(self.assistant, case_id)
+        self.client.post(f"{path}/submit", headers=self.assistant)
+        self.client.post(f"{path}/return", headers=self.judge, json={"reason": "Tilxatni qo'shing"})
+        self.client.post(f"{path}/submit", headers=self.assistant)
+        events = self.client.get(f"/api/activity?caseId={case_id}", headers=self.judge).json()["events"]
+        returned = next(event for event in events if event["type"] == "case_returned")
+        self.assertEqual(returned["meta"], {"reason": "Tilxatni qo'shing"})
+
+    def test_a_reopened_case_is_on_the_record_and_cannot_be_deleted(self) -> None:
+        case_id = self._case()
+        path = f"/api/cases/{case_id}"
+        self._upload(self.assistant, case_id)
+        self.client.post(f"{path}/submit", headers=self.assistant)
+        self.client.post(f"{path}/approve", headers=self.judge)
+        reopened = self.client.post(f"{path}/reopen", headers=self.judge)
+        self.assertEqual(reopened.json()["case"]["status"], "draft")
+        events = self.client.get(f"/api/activity?caseId={case_id}", headers=self.assistant).json()["events"]
+        self.assertIn("activity.case_reopened", [event["messageKey"] for event in events])
+        notices = self.client.get("/api/notifications", headers=self.assistant).json()["notifications"]
+        self.assertIn((case_id, "notification.case_reopened"), [(n["caseId"], n["messageKey"]) for n in notices])
+        self.assertEqual(self.client.delete(path, headers=self.assistant).status_code, 409)
+
+    def test_a_case_can_be_approved_while_it_is_being_analysed(self) -> None:
+        case_id = self._case()
+        path = f"/api/cases/{case_id}"
+        self._upload(self.assistant, case_id)
+        self.client.post(f"{path}/submit", headers=self.assistant)
+        seen: dict = {}
+
+        async def slow(_sources):
+            seen["running"] = await asyncio.to_thread(self.client.get, f"{path}/analysis", headers=self.judge)
+            seen["approve"] = await asyncio.to_thread(self.client.post, f"{path}/approve", headers=self.judge)
+            raise RuntimeError("stop here")
+
+        with patch("app.services.ai_analyze_service.pipeline_analyze_case_documents", slow):
+            self.client.post(f"{path}/analysis", headers=self.judge)
+        self.assertEqual(seen["running"].json()["records"][0]["status"], "running")
+        self.assertEqual(seen["approve"].status_code, 200, seen["approve"].text)
+
     def test_uploaded_case_can_be_deleted(self) -> None:
         case_id = self._case()
         self._upload(self.assistant, case_id)
