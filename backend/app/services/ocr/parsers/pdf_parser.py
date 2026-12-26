@@ -82,7 +82,8 @@ class PdfParser(BaseParser):
                 img_path = render_root / f"{stem}_p{i + 1}.png"
                 try:
                     pix = page.get_pixmap(dpi=_RENDER_DPI)
-                    pix.save(str(img_path))
+                    # The same pixels in a bigger file: packing them tight took longer than reading the page.
+                    pix.pil_save(str(img_path), compress_level=1)
                     parsed.image_path = str(img_path)
                 except Exception as exc:  # pragma: no cover
                     _log.warning("Failed to render page %d: %s", i + 1, exc)

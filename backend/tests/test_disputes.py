@@ -145,6 +145,42 @@ class MeaningTests(unittest.TestCase):
             everything = question(after_claim("Men hammasini qaytarganman.", claim), "Qarz qaytarilganmi?")
             self.assertEqual((everything.status, everything.amount, everything.note), ("disputed", "30 000 000 so'm", None))
 
+    def test_what_is_left_of_a_debt_is_not_another_debt(self) -> None:
+        def kinds(*papers: str) -> dict[str, str]:
+            synthesis = synthesize_case_locally([paper(f"p{i}", text) for i, text in enumerate(papers)])
+            differs = "turlicha" in reason_case_locally(synthesis, []).primary_conclusion
+            return {a.amount: a.amount_type for a in synthesis.amounts} | {"differs": differs}
+
+        lent = "TILXAT\nMen 45 000 000 so'm qarz oldim."
+        named = kinds("DA'VO ARIZASI\nJavobgar 45 000 000 so'm qarz oldi, 15 000 000 so'm qaytardi. "
+                      "Qolgan 30 000 000 so'm qarz to'lanmagan.", lent)
+        self.assertEqual((named["45 000 000 so'm"], named["30 000 000 so'm"]), ("debt", "debt_rest"))
+        self.assertFalse(named["differs"])
+        # Nobody says "left": it is 45 without the 15 given back.
+        counted = kinds("DA'VO ARIZASI\nJavobgar 45 000 000 so'm qarz oldi. U 15 000 000 so'm qaytardi. "
+                        "Suddan 30 000 000 so'm asosiy qarzni undirishni so'rayman.", lent)
+        self.assertEqual(counted["30 000 000 so'm"], "debt_rest")
+        self.assertFalse(counted["differs"])
+        russian = kinds("ИСКОВОЕ ЗАЯВЛЕНИЕ\nОтветчик взял в долг 45 000 000 сум. Вернул 15 000 000 сум. "
+                        "Остаток долга составляет 30 000 000 сум.")
+        self.assertEqual(russian["30 000 000 so'm"], "debt_rest")
+        self.assertFalse(russian["differs"])
+
+    def test_papers_that_name_different_loans_still_differ(self) -> None:
+        claim = "DA'VO ARIZASI\nJavobgar 45 000 000 so'm qarz oldi. Suddan qarzni undirishni so'rayman."
+        for receipt, objection in (
+            ("TILXAT\nMen 40 000 000 so'm qarz oldim.", ""),
+            # 45 without 15 is 30, but the receipt says 30 was lent.
+            ("TILXAT\nMen 30 000 000 so'm qarz oldim.", "E'TIROZ\nMen 15 000 000 so'mni qaytarganman."),
+        ):
+            papers = [paper(f"p{i}", text) for i, text in enumerate((claim, receipt, objection)) if text]
+            conclusion = reason_case_locally(synthesize_case_locally(papers), []).primary_conclusion
+            self.assertIn("turlicha", conclusion, receipt)
+
+    def test_a_lonely_rest_is_the_debt(self) -> None:
+        synthesis = synthesize_case_locally([paper("a", "DA'VO ARIZASI\nJavobgar qolgan 30 000 000 so'm qarzni qaytarmadi.")])
+        self.assertEqual([(a.amount, a.amount_type) for a in synthesis.amounts], [("30 000 000 so'm", "debt")])
+
     def test_a_retold_word_is_nobodys_admission(self) -> None:
         synthesis = synthesize_case_locally([paper("claim", CLAIM.replace("qaytarilmadi", "berilmadi") + " Javobgar pulni qaytardim deydi.")])
         self.assertNotIn("agreed", [q.status for q in synthesis.questions])

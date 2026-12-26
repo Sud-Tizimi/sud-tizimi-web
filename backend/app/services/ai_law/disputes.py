@@ -184,6 +184,11 @@ def sums_of(statement: Statement, signs: tuple[str, ...]) -> list[int]:
     ) or money_in(statement.text)
 
 
+def sums_where(statement: Statement, signs: tuple[str, ...]) -> set[int]:
+    """Only the sums standing in the same part of the sentence as a sign."""
+    return {value for part in clauses(statement.text) if speaks_of(part, signs) for value in money_in(part)}
+
+
 def _says(text: str, question: Question) -> bool | None:
     """What a sentence answers, clause by clause: "paid it, but he gave no receipt" is a yes."""
     own = [part for part in clauses(text) if _RETOLD.isdisjoint(words_of(part))]

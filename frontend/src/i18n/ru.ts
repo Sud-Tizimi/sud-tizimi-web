@@ -251,6 +251,7 @@ export const ru = {
     sale_price: 'Цена продажи',
     payment: 'Платёж',
     debt: 'Сумма долга',
+    debt_rest: 'Остаток долга',
     damage: 'Ущерб',
     salary: 'Зарплата',
     unknown: 'Сумма',

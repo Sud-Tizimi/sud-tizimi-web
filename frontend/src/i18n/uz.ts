@@ -239,6 +239,7 @@ export const uz = {
     sale_price: 'Sotuv narxi',
     payment: 'Toʻlov',
     debt: 'Qarz summasi',
+    debt_rest: 'Qarz qoldigʻi',
     damage: 'Zarar',
     salary: 'Ish haqi',
     unknown: 'Summa',

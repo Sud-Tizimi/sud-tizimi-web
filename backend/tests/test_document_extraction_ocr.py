@@ -1,6 +1,7 @@
 """Unit regression coverage for the AI document-extraction decision tree."""
 from __future__ import annotations
 
+import shutil
 import tempfile
 import threading
 import unittest
@@ -20,6 +21,7 @@ from app.services.ai_law.document_loader import (
 
 from app.services.ocr import engine as ocr
 from app.services.ocr.engine import OcrEngine, OcrOutput, OcrUnavailable, _IndraBackend, _StubBackend, _TesseractBackend
+from app.services.ocr.parsers.pdf_parser import pdf_parser
 
 
 def _font() -> ImageFont.FreeTypeFont:
@@ -152,6 +154,18 @@ class DocumentExtractionDecisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("qarzdorlikni undirish", result.text)
         self.assertIn("45 000 000", result.text)
         self.assertTrue(result.ocr_used)
+
+
+class ScannedPageTests(unittest.TestCase):
+    def test_the_page_picture_loses_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scan.pdf"
+            path.write_bytes(_scanned_pdf())
+            picture = Path(pdf_parser.parse(str(path)).pages[0].image_path)
+            self.addCleanup(shutil.rmtree, picture.parent)
+            with fitz.open(path) as pdf, Image.open(picture) as saved:
+                page = pdf[0].get_pixmap(dpi=200)
+                self.assertEqual((saved.size, saved.tobytes()), ((page.width, page.height), page.samples))
 
 
 class EngineTests(unittest.TestCase):

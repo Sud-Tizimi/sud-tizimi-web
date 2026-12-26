@@ -27,7 +27,7 @@ from app.api.schemas.ai_analysis import (
 )
 
 from app.services.ai_law import statements as reading
-from app.services.ai_law.disputes import QUESTIONS, Point, points_of, sums_of
+from app.services.ai_law.disputes import QUESTIONS, Point, points_of, sums_of, sums_where
 from app.services.ai_law.issues import issues_of
 from app.services.ai_law.money import money_in, spell
 from app.services.ai_law.signs import speaks_of
@@ -248,15 +248,33 @@ def _rest_of_debt(point: Point, amounts: Sequence[AICaseTypedAmount]) -> str | N
 def _amounts(statements: Sequence[Statement], points: Sequence[Point]) -> list[AICaseTypedAmount]:
     """Sums with what they are, the same sum counted once however it is written."""
     # "Gave back 20, still owes 30": only the 20 was paid.
-    paid = {
-        (s, value)
-        for point in points if point.question.topic == "qaytarilgani"
-        for s in point.yes for value in sums_of(s, point.question.yes)
+    paid, lent = set(), set()
+    for point in points:
+        signs = point.question.yes
+        if point.question.topic == "qaytarilgani":
+            paid |= {(s, value) for s in point.yes for value in sums_of(s, signs)}
+            paid |= {(s, value) for s in point.no for value in sums_where(s, signs)}
+        elif point.question.topic == "qarz berilgani":
+            lent |= {(s, value) for s in point.yes for value in sums_where(s, signs)}
+    kinds = {
+        (s, value): "payment" if (s, value) in paid
+        else "debt_rest" if (paid or lent) and value in sums_where(s, _LEFT)
+        else _amount_type(s.text)
+        for s in statements for value in money_in(s.text)
     }
+    # What is left of a debt is not another debt: 45 lent, 15 returned, 30 claimed.
+    whole = max((value for (_, value), kind in kinds.items() if kind in ("debt", "debt_rest")), default=0)
+    returned = {value for _, value in paid}
+    left = {whole - part for part in (*returned, sum(returned)) if part}
+    for (statement, value), kind in kinds.items():
+        if kind == "debt_rest" and value == whole:
+            kinds[statement, value] = "debt"  # nobody names a bigger debt it could be left of
+        elif kind == "debt" and value in left and (statement, value) not in lent:
+            kinds[statement, value] = "debt_rest"
     found: dict[tuple[int, str], AICaseTypedAmount] = {}
     for statement in statements:
         for value in money_in(statement.text):
-            amount_type = "payment" if (statement, value) in paid else _amount_type(statement.text)
+            amount_type = kinds[statement, value]
             known = found.get((value, amount_type))
             if known is None:
                 found[value, amount_type] = AICaseTypedAmount(
@@ -291,6 +309,8 @@ _SUBJECTS = {
 _DAMAGE = ("zarar", "ziyon", "shikast", "ущерб", "поврежд", "затоп", "залил")
 # Words of a real loan; "I borrowed to repair the car" has none of them.
 _LOAN = ("qarz undir", "qarz qaytar", "qarz shartnoma", "tilxat", "взыскать долг", "вернуть долг", "расписк", "займ")
+# "Qolgan 30 000 000 so'm", "остаток долга".
+_LEFT = ("qolgan", "qoldi$", "qoldiq", "qoldig'", "остал", "остат", "оставш")
 _RETURN = r"(?:qaytar|to'la|vern|vozvra|pogas|viplat)"
 _MONTH = (
     r"(?:yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|sentyabr|oktabr|oktyabr|noyabr|dekabr)"

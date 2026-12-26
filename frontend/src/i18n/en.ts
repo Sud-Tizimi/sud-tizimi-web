@@ -243,6 +243,7 @@ export const en = {
     sale_price: 'Sale price',
     payment: 'Payment',
     debt: 'Debt',
+    debt_rest: 'Debt left',
     damage: 'Damage',
     salary: 'Salary',
     unknown: 'Amount',
