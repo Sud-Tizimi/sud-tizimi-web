@@ -10,14 +10,33 @@ for port in 5173 8000 8099; do
   fi
 done
 [ -f backend/.env ] || { echo "backend/.env is missing, copy backend/.env.example" >&2; exit 1; }
+# The address of the database without its user and password.
+db=$(sed -nE 's#^DATABASE_URL=.*@([^/?"]+).*#\1#p' backend/.env | tail -1)
+db=${db:-127.0.0.1:3306}
+[[ $db == *:* ]] || db=$db:3306
+if ! nc -z -w 3 "${db%:*}" "${db##*:}" 2>/dev/null; then
+  echo "MySQL is not answering at $db. Start it and try again, for example: brew services start mysql" >&2
+  exit 1
+fi
 [ -d frontend/node_modules ] || npm --prefix frontend ci
 trap 'trap - INT TERM EXIT; kill 0' INT TERM EXIT
-./speech/run.sh &
-./backend/run.sh &
-npm --prefix frontend run dev -- --host localhost &  # only this computer, not the whole Wi-Fi
-for url in http://127.0.0.1:8099/health http://127.0.0.1:8000/api/health/ready http://localhost:5173; do
-  until curl -sf -m 3 "$url" >/dev/null; do sleep 1; done
-done
+# The first start downloads models and packages, later ones take seconds.
+limit=120
+[ -d speech/.venv ] && [ -f speech/engine/overlap.onnx ] && [ -d backend/.venv ] || limit=1800
+wait_for() {  # name, process, address
+  local until=$((SECONDS + limit))
+  until curl -sf -m 3 "$3" >/dev/null; do
+    kill -0 "$2" 2>/dev/null || { echo "$1 has stopped, the reason is above." >&2; exit 1; }
+    [ $SECONDS -lt $until ] || { echo "$1 did not answer in $limit seconds at $3" >&2; exit 1; }
+    sleep 1
+  done
+}
+./speech/run.sh & speech=$!
+./backend/run.sh & backend=$!
+npm --prefix frontend run dev -- --host localhost & frontend=$!  # only this computer, not the whole Wi-Fi
+wait_for "Speech service" $speech http://127.0.0.1:8099/health
+wait_for "Backend" $backend http://127.0.0.1:8000/api/health/ready
+wait_for "Frontend" $frontend http://localhost:5173
 echo
 echo "  Ready: http://localhost:5173"
 echo

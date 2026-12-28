@@ -15,7 +15,7 @@ export function History({ id }: { id: string }) {
           <time dateTime={e.at}>{when(e.at)}</time>
           <span>
             <b>{t(e.messageKey)}</b>
-            <small>{[e.actorName, e.meta?.fileName].filter(Boolean).join(', ')}</small>
+            <small>{[e.actorName, e.meta?.fileName, e.meta?.reason].filter(Boolean).join(', ')}</small>
           </span>
         </li>
       ))}

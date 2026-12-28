@@ -1,12 +1,13 @@
-"""OCR engine — PaddleOCR / Tesseract / Gemini / Stub.
+"""OCR engine — Indra / Tesseract / PaddleOCR / Gemini / Stub.
 
-Three backends are tried in priority order so the platform works in as many
-environments as possible:
+``OCR_PROVIDER`` names the backend:
 
-    1. Gemini       (cloud; needs ``GEMINI_API_KEY``)
-    2. PaddleOCR    (best quality; TZ-recommended; heavy install)
-    3. Tesseract    (via pytesseract; common, lighter)
-    4. Stub         (always available; returns an explicit "not installed" note)
+    indra      (local; reads scans and photos best; scripts/get_ocr_model.py)
+    tesseract  (local; also the spare when Indra cannot start or finds nothing)
+    paddle     (local; heavy install)
+    gemini     (cloud; needs ``GEMINI_API_KEY``; never used for case documents)
+
+With none of them a stub refuses the job instead of returning an empty page.
 
 The backend is selected once, lazily, on first use. Output is normalised to a
 single shape regardless of backend:
@@ -19,7 +20,9 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from app.config import get_settings
@@ -30,6 +33,10 @@ _log = logging.getLogger(__name__)
 # Cached settings proxy — engine is long-lived; _settings.ocr_provider can
 # change at runtime via the admin/runtime layer.
 _settings = get_settings()
+
+
+class OcrUnavailable(RuntimeError):
+    """No engine on this computer reads the language asked for."""
 
 
 @dataclass
@@ -117,7 +124,10 @@ class _TesseractBackend:
 
         pytesseract.get_tesseract_version()
 
-        self.lang = self._installed_langs(pytesseract, _resolve_tess_lang(lang))
+        wanted = _resolve_tess_lang(lang)
+        self.lang = self._installed_langs(pytesseract, wanted)
+        # Read with what there is, but say so: Cyrillic read as English is gibberish.
+        self.complete = self.lang == wanted
         self._pt = pytesseract
         self._config = ""
 
@@ -177,7 +187,7 @@ class _TesseractBackend:
             output_type=self._pt.Output.DICT,
         )
         boxes: list[dict] = []
-        texts: list[str] = []
+        lines: dict[tuple, list[str]] = {}
         confs: list[float] = []
         n = len(data.get("text", []))
         for i in range(n):
@@ -191,10 +201,19 @@ class _TesseractBackend:
                              round((x + w) / iw, 4), round((y + h) / ih, 4)],
                     "confidence": round(conf, 4),
                 })
-                texts.append(text)
+                # Sparse mode calls every line a block of its own.
+                paragraph = (0, 0) if psm == 11 else (data["block_num"][i], data["par_num"][i])
+                line = (paragraph, data["block_num"][i], data["par_num"][i], data["line_num"][i])
+                lines.setdefault(line, []).append(text)
                 confs.append(conf)
+        read, previous = "", None
+        for (paragraph, *_), words in lines.items():
+            if read:
+                read += "\n" if paragraph == previous else "\n\n"
+            read += " ".join(words)
+            previous = paragraph
         return OcrOutput(
-            text=" ".join(texts),
+            text=read,
             boxes=boxes,
             confidence=(sum(confs) / len(confs)) if confs else 0.0,
             engine=self.name,
@@ -270,6 +289,57 @@ class _GeminiBackend:
         )
 
 
+_INDRA_MODEL = Path(__file__).parents[3] / "models/indra"
+# Letters of other alphabets that Indra sometimes sees in "сўм"; Uzbek and Russian have none of them.
+_INDRA_LETTERS = str.maketrans("ӱӯүұӳӰӮҮҰӲ", "ўўўўўЎЎЎЎЎ")
+
+
+@lru_cache(maxsize=1)
+def _indra():
+    """One model for every language; it tells the alphabets apart by itself."""
+    if not (_INDRA_MODEL / "rec.onnx").exists():
+        raise RuntimeError("no Indra model, run scripts/get_ocr_model.py")
+    import indra_ocr  # type: ignore
+
+    # With a folder given nothing is ever downloaded.
+    return indra_ocr.load(_INDRA_MODEL, threads=4, math=False), threading.Lock()
+
+
+class _IndraBackend:
+    name = "indra"
+    wants_preprocess = False
+
+    def __init__(self, lang: str) -> None:
+        self.lang = lang
+        self._model, self._lock = _indra()
+
+    def run(self, image_path: str) -> OcrOutput:
+        import cv2  # type: ignore
+
+        image = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)  # turns a phone photo upright too
+        if image is None:
+            raise RuntimeError("unreadable image")
+        with self._lock:
+            page = self._model.ocr(image)
+        height, width = image.shape[:2]
+        text, boxes, below = "", [], None
+        for line in page.lines:
+            words = line.text.strip().translate(_INDRA_LETTERS)
+            if not words or line.conf < _settings.ocr_min_confidence:
+                continue
+            x1, y1, x2, y2 = line.box
+            if text:
+                text += "\n\n" if y1 - below > y2 - y1 else "\n"
+            text, below = text + words, y2
+            boxes.append({
+                "text": words,
+                "bbox": [round(x1 / width, 4), round(y1 / height, 4), round(x2 / width, 4), round(y2 / height, 4)],
+                "confidence": round(float(line.conf), 4),
+            })
+        confidence = sum(box["confidence"] for box in boxes) / len(boxes) if boxes else 0.0
+        return OcrOutput(text=text, boxes=boxes, confidence=confidence, engine=self.name, lang=self.lang)
+
+
 class _StubBackend:
     name = "stub"
 
@@ -279,7 +349,7 @@ class _StubBackend:
     def run(self, image_path: str) -> OcrOutput:
         _log.warning(
             "No OCR backend installed — returning stub. "
-            "Install 'paddleocr' or 'pytesseract'+Tesseract, or set GEMINI_API_KEY for real OCR."
+            "Run scripts/get_ocr_model.py for Indra or install Tesseract."
         )
         return OcrOutput(text="", boxes=[], confidence=0.0, engine=self.name, lang=self.lang)
 
@@ -295,18 +365,17 @@ def _build_backend(lang: str, cfg: dict):
             _log.warning("Gemini backend unavailable, falling back to local: %s", exc)
     # Honour an explicit local provider.  This matters to callers that need a
     # deterministic, offline-only OCR path (the document-analysis pipeline).
-    builders = (
-        (_TesseractBackend,)
-        if cfg.get("ocr_provider") == "tesseract"
-        else (_PaddleBackend, _TesseractBackend)
-    )
+    builders = {
+        "tesseract": (_TesseractBackend,),
+        "indra": (_IndraBackend, _TesseractBackend),
+    }.get(cfg.get("ocr_provider"), (_PaddleBackend, _IndraBackend, _TesseractBackend))
     for builder in builders:
         try:
             backend = builder(lang)
             _log.info("OCR backend: %s (lang=%s)", backend.name, lang)
             return backend
         except Exception as exc:
-            _log.debug("OCR backend %s unavailable: %s", builder.name, exc)
+            _log.warning("OCR backend %s unavailable: %s", builder.name, exc)
     _log.info("OCR backend: stub (no real engine installed)")
     return _StubBackend(lang)
 
@@ -320,13 +389,12 @@ class OcrEngine:
     def _current_backend(self, lang: str, *, local_only: bool = False):
         provider = _settings.ocr_provider
         # Document extraction must never send judicial documents to a cloud
-        # provider.  In that mode, use the already supported local Tesseract
-        # backend regardless of a Gemini-capable global OCR configuration.
+        # provider, whatever the global OCR configuration says.
         if local_only:
-            effective = "tesseract"
+            effective = "tesseract" if provider == "tesseract" else "indra"
         # "auto" — use Gemini only if its key is configured
         elif provider == "auto":
-            effective = "gemini" if _settings.gemini_api_key else "tesseract"
+            effective = "gemini" if _settings.gemini_api_key else "indra"
         else:
             effective = provider
         cfg = {
@@ -350,7 +418,20 @@ class OcrEngine:
         """Recognise text in a single image."""
         lang = lang or _settings.ocr_lang
         backend = self._current_backend(lang, local_only=local_only)
-        path = str(image_path)
+        if isinstance(backend, _StubBackend):
+            # An empty page would look like an empty document.
+            raise OcrUnavailable(lang)
+        if isinstance(backend, _IndraBackend):
+            try:
+                if (out := backend.run(str(image_path))).text:
+                    return out
+            except Exception as exc:  # noqa: BLE001 — the spare engine takes over
+                _log.warning("Indra failed, reading with Tesseract: %s", exc)
+            try:
+                backend = _TesseractBackend(lang)
+            except Exception:  # noqa: BLE001 — no spare here, so the page has no text
+                return OcrOutput(engine="indra", lang=lang)
+        path = original = str(image_path)
         if preprocess and getattr(backend, "wants_preprocess", True):
             path = preprocess_image(path)
         try:
@@ -358,11 +439,15 @@ class OcrEngine:
         except Exception as exc:  # pragma: no cover
             _log.error("OCR run failed on %s: %s", path, exc)
             return OcrOutput(engine=getattr(backend, "name", "stub"), lang=lang)
+        finally:
+            if path != original:  # a readable copy of somebody's document
+                Path(path).unlink(missing_ok=True)
 
     @property
     def is_real(self) -> bool:
-        """True if a real (non-stub) backend is active for the default lang."""
-        return not isinstance(self._current_backend(_settings.ocr_lang), _StubBackend)
+        """True if a real (non-stub) backend reads every default language."""
+        backend = self._current_backend(_settings.ocr_lang)
+        return not isinstance(backend, _StubBackend) and getattr(backend, "complete", True)
 
     @property
     def active_engine(self) -> str:

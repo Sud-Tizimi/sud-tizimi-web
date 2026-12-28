@@ -161,6 +161,7 @@ CaseAmountType = Literal[
     "sale_price",
     "payment",
     "debt",
+    "debt_rest",
     "damage",
     "salary",
     "unknown",

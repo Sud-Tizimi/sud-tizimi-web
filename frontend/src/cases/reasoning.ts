@@ -51,7 +51,8 @@ export function readReasoning(analysis: Analysis | null | undefined, docs: Doc[]
   const real = (text: string) =>
     restoreNames(text, result.anonymizedEntities).replace(/(\d) (?=\d{3}(?!\d))/g, '$1\u00a0');
   const sources = result.matchedSources ?? [];
-  const finished = analysis.finishedAt ?? analysis.startedAt;
+  // Files the run has seen, the unreadable ones too.
+  const seen = new Set([...(result.factualSynthesis?.documentIds ?? []), ...(result.subFailures ?? []).map((f) => f.documentId)]);
   const facts: ReasonedFact[] = (result.factualSynthesis?.facts ?? []).map((fact) => ({
     id: fact.factId,
     text: real(fact.statement),
@@ -91,6 +92,6 @@ export function readReasoning(analysis: Analysis | null | undefined, docs: Doc[]
     gaps: (result.uncertainties ?? []).map(real).filter((gap) => !shown.has(gap)),
     advice: result.humanReview && real(result.humanReview.risk),
     unread: result.subFailures?.length ?? 0,
-    outdated: docs.some((d) => d.uploadedAt > finished),
+    outdated: seen.size !== docs.length || docs.some((d) => !seen.has(d.id)),
   };
 }

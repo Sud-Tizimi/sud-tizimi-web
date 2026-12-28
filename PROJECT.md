@@ -518,7 +518,9 @@ async def stop(session_id) -> None
 4. Готовый аудиофайл можно загрузить вместо записи.
 5. Пока текст не сохранён, страница предупреждает об уходе.
 
-С локальным сервером текст обновляется каждые 8 секунд, а после остановки вся запись перечитывается целиком, чтобы убрать разрывы на стыках. С облачным шаг 30 секунд: там платный каждый запрос. Если локальный сервер не отвечает, по умолчанию выбирается облачный.
+С локальным сервером текст обновляется каждые 8 секунд, а после остановки вся запись перечитывается целиком, чтобы убрать разрывы на стыках. С облачным шаг 30 секунд: там платный каждый запрос. Если локальный сервер не отвечает, страница предупреждает об этом; облачный включает только сам пользователь.
+
+Запись можно поставить на паузу. Сказанное до паузы распознаётся сразу, во время паузы звук с микрофона не пишется, а таймер и время реплик считаются без пауз.
 
 ### 9.5. Локальный сервер речи (`speech/`)
 
@@ -646,7 +648,7 @@ ASRTranscriptionResponse {
 3. **Tesseract** — через `pytesseract`, легче. Пробует 3 PSM-варианта (3, 6, 11) и берёт лучший по сумме confidence. С авто-бинаризацией (Otsu + upscale) и handwriting-усилением (denoise + sharpen).
 4. **Stub** — заглушка, всегда возвращает пустоту с предупреждением в логе.
 
-`OCR_LANG=uzb+rus+eng` по умолчанию (Tesseract поддерживает multi-lang через `+`).
+`OCR_LANG=uzb+uzb_cyrl+rus+eng` по умолчанию (Tesseract поддерживает multi-lang через `+`).
 
 ### 12.3. Унифицированный output
 
@@ -887,8 +889,8 @@ alembic history             # история
 
 | Var | Default | Назначение |
 |---|---|---|
-| `OCR_PROVIDER` | `auto` | `auto` \| `gemini` \| `paddle` \| `tesseract` \| `stub` |
-| `OCR_LANG` | `uzb+rus+eng` | Tesseract multi-lang |
+| `OCR_PROVIDER` | `indra` | `indra` (локально, Tesseract запасной) \| `tesseract` \| `paddle` \| `gemini` \| `auto` \| `stub` |
+| `OCR_LANG` | `uzb+uzb_cyrl+rus+eng` | Tesseract multi-lang |
 | `OCR_MIN_CONFIDENCE` | `0.5` | Фильтр boxes |
 | `TESSERACT_CMD` | (пусто) | Путь к tesseract binary (auto-detect) |
 | `TESSDATA_DIR` | (пусто) | TESSDATA_PREFIX override |
@@ -963,7 +965,8 @@ VITE_API_URL=                # пусто → Vite proxy /api → :8000
 - Python 3.12+
 - Node.js 18+ (Vite 5 требует ≥18)
 - MySQL 8.x
-- (Опционально) Tesseract OCR: `brew install tesseract tesseract-lang` (macOS) или `apt install tesseract-ocr tesseract-ocr-uzb tesseract-ocr-rus tesseract-ocr-eng` (Linux).
+- Indra OCR: модель (85 МБ) скачивает `backend/run.sh` при первом запуске, вручную `backend/.venv/bin/python backend/scripts/get_ocr_model.py`. Веса бесплатны для компаний с инвестициями и выручкой до $5 млн.
+- (Опционально) Tesseract OCR, запасной: `brew install tesseract tesseract-lang` (macOS) или `apt install tesseract-ocr tesseract-ocr-uzb tesseract-ocr-rus tesseract-ocr-eng` (Linux).
 
 ### 18.2. Backend
 

@@ -117,6 +117,8 @@ async def analyze_document(
             message_key="activity.ai_document_analysis_requested",
             meta={"documentId": doc.id, "fileName": doc.file_name},
         )
+    # The new row locks its case until the commit; nobody should wait for the AI.
+    await session.commit()
 
     try:
         result: AIAnalysisResponse = await pipeline_analyze_document(path, doc.file_name)
@@ -204,6 +206,8 @@ async def analyze_case_documents(
         message_key="activity.ai_case_analysis_requested",
         meta={"documentCount": len(docs)},
     )
+    # The new row locks its case until the commit; nobody should wait for the AI.
+    await session.commit()
 
     sub_failures: list[dict[str, str]] = []
     sources: list[CaseDocumentSource] = []

@@ -7,6 +7,7 @@ was not returned" and "I returned it" are just two sentences.
 from __future__ import annotations
 
 import re
+import textwrap
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -22,8 +23,14 @@ _ROLES: tuple[tuple[CaseRole, tuple[str, ...]], ...] = (
     ("witness", ("guvoh", "свидетел")),
     ("judge", ("sudya", "raislik", "судья", "председател")),
 )
+_LONGEST = 1000  # characters; a table without full stops is one endless "sentence"
 _YES = ("ha", "da", "albatta", "shunday")
 _NO = ("yo'q", "yoq", "net", "aslo")
+_CLAIM = re.compile(r"\W*(?:da'?vo arizasi|iskovo\w* zayavleni\w*)\s*(?:$|[.:,;(№\d]|[^.]{0,80}(?:to'g'risida|haqida|undirish|vziskani))")
+_OBJECTION = re.compile(
+    r"^\W*(?:e'tiroz|vozrajeni|otziv na|javobgarning tushuntirish|ob'yasneni\w* otvetchik)"
+    r"|^\W*(?:da'?vo ariza|iskovo\w* zayavleni)[^.]{0,40}(?:e'tiroz|vozrajeni)"
+)
 
 
 @dataclass(frozen=True)
@@ -54,8 +61,10 @@ class Record:
 def sentences(text: str) -> list[str]:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     # PDF extraction breaks lines mid-sentence; rejoin those before splitting.
-    text = re.sub(r"(?<![.!?:;\n])\n(?=[a-zа-яёўқғҳ0-9])", " ", text)
-    return [clean for part in re.split(r"(?<=[.!?…])\s+|\n+", text) if (clean := " ".join(part.split()))]
+    # A line that starts with a date or a number of a list is a row of its own.
+    text = re.sub(r"(?<![.!?:;\n])\n+(?=[a-zа-яёўқғҳ0-9])(?!\d{1,2}[./-]\d{1,2}[./-]\d{2}|\d{1,3}[.)]\s)", " ", text)
+    parts = (" ".join(part.split()) for part in re.split(r"(?<=[.!?…])\s+|\n+", text))
+    return [piece for part in parts if part for piece in textwrap.wrap(part, _LONGEST, break_on_hyphens=False)]
 
 
 def read(document: AICaseDocumentInput) -> Record:
@@ -63,7 +72,10 @@ def read(document: AICaseDocumentInput) -> Record:
     if turns:
         return _hearing(document.document_id, turns)
     role = _author(document.text)
-    return Record([Statement(document.document_id, s, role) for s in sentences(document.text) if len(s) >= 12], False)
+    said = sentences(document.text)
+    # A shop receipt has only short lines; it still has to be represented.
+    kept = [s for s in said if len(s) >= 12] or textwrap.wrap(", ".join(said), _LONGEST)[:1]
+    return Record([Statement(document.document_id, s, role) for s in kept], False)
 
 
 def role_in(label: str) -> CaseRole | None:
@@ -72,12 +84,19 @@ def role_in(label: str) -> CaseRole | None:
 
 
 def _author(text: str) -> CaseRole:
-    """Whose word a paper is, by its own title."""
-    top = normalize(text[:700])
-    if "da'vo arizasi" in top or "davo arizasi" in top or "iskovoe zayavlenie" in top or "iskovoye zayavleniye" in top:
-        return "claimant"
-    if re.search(r"^\s*(e'tiroz|vozrajeni|javobgarning tushuntirish|ob'yasneni\w* otvetchik)", top, re.M):
-        return "respondent"
+    """Whose word a paper is, by its own title: the first line that names it.
+
+    An objection and a ruling mention the claim too, so its name inside a
+    sentence says nothing.
+    """
+    for line in text[:700].splitlines():
+        # Capitals make a title even when the scan glued it to the text around it.
+        capitals = " ".join(re.findall(r"[^\W\d_a-zа-яёўқғҳ]{2}[^\Wa-zа-яёўқғҳ'’‘ʻʼ`]*(?:['’‘ʻʼ`][^\Wa-zа-яёўқғҳ]+)*|[A-ZА-ЯЎҚҒҲ]['’‘ʻʼ`][A-ZА-ЯЎҚҒҲ]+", line))
+        for title in (normalize(line.strip()), normalize(capitals)):
+            if _OBJECTION.search(title):
+                return "respondent"
+            if _CLAIM.match(title):
+                return "claimant"
     return "document"
 
 

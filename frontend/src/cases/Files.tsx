@@ -27,7 +27,7 @@ interface Upload {
 }
 let uploadId = 0;
 
-export function UploadZone({ caseId, slim, onDone }: { caseId: string | null; slim?: boolean; onDone?: (doc: Doc) => void }) {
+export function UploadZone({ caseId, slim, onDone, onBusy }: { caseId: string | null; slim?: boolean; onDone?: (doc: Doc) => void; onBusy?: (busy: boolean) => void }) {
   const { t } = useTranslation();
   const [uploads, setUploads] = useState<Upload[]>([]);
   const busy = uploads.some((u) => !u.error);
@@ -39,17 +39,23 @@ export function UploadZone({ caseId, slim, onDone }: { caseId: string | null; sl
       return { file, id: (uploadId += 1), name: file.name, error };
     });
     setUploads(batch.map(({ id, name, error }) => ({ id, name, error })));
+    onBusy?.(true);
     // One at a time: the first file also moves the case out of draft.
     for (const { file, id, error } of batch) {
-      if (error) continue;
+      if (error) {
+        toast(error, true, file.name);
+        continue;
+      }
       try {
         const doc = await uploadDoc(file, caseId);
         setUploads((all) => all.filter((u) => u.id !== id));
         onDone?.(doc);
       } catch (e) {
         setUploads((all) => all.map((u) => (u.id === id ? { ...u, error: errorKey(e) } : u)));
+        toast(errorKey(e), true, file.name);
       }
     }
+    onBusy?.(false);
   };
   return (
     <div className="uploads">

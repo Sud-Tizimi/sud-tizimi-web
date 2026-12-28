@@ -143,7 +143,7 @@ export interface AnalysisResult {
   explanation?: string;
   confidencePercent?: number;
   humanReview?: { status: string; recommendation: string; risk: string };
-  factualSynthesis?: { facts: Fact[]; questions?: CaseQuestion[] } | null;
+  factualSynthesis?: { documentIds?: string[]; facts: Fact[]; questions?: CaseQuestion[] } | null;
   primaryConclusion?: string | null;
   typedAmounts?: Amount[];
   candidateLegalDomains?: Array<{ domain: string; confidence: number; rationale: string }>;
@@ -160,6 +160,9 @@ export interface Analysis {
   finishedAt?: string | null;
   errorMessage?: string | null;
   result?: AnalysisResult | null;
+  /** A newer run is still going, or has failed, while this result is shown. Set by ``useAnalysis``. */
+  running?: boolean;
+  laterFailed?: boolean;
 }
 
 export interface Word {

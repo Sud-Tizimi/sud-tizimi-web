@@ -16,6 +16,8 @@ interface Props {
   docs?: Doc[];
   loading: boolean;
   failure: string | null;
+  /** The newest run failed; the result is from an earlier one. */
+  laterFailed: boolean;
   reasoning: Reasoning | null;
   analyzing: boolean;
   reveal: boolean;
@@ -26,16 +28,18 @@ interface Props {
   onChain: () => void;
 }
 
-export function Conclusion({ item, docs, loading, failure, reasoning, analyzing, reveal, factId, canUpload, onRun, onFact, onChain }: Props) {
+export function Conclusion({ item, docs, loading, failure, laterFailed, reasoning, analyzing, reveal, factId, canUpload, onRun, onFact, onChain }: Props) {
   const { t } = useTranslation();
+  const [uploading, setUploading] = useState(false);
   if (!docs || loading) return <Bones />;
   if (analyzing) return <Reading docs={docs} />;
-  if (!docs.length) {
+  // The first stored file must not take the rest of the batch off the screen.
+  if (!docs.length || uploading) {
     return canUpload ? (
       <div className="start">
         <h2>{t('ai.noDocs')}</h2>
         <p>{t('ai.noDocsHint')}</p>
-        <UploadZone caseId={item.id} />
+        <UploadZone caseId={item.id} onBusy={setUploading} />
       </div>
     ) : (
       <Empty icon={FolderOpen} title={t('files.empty')} />
@@ -55,10 +59,10 @@ export function Conclusion({ item, docs, loading, failure, reasoning, analyzing,
   const open = questions.filter((q) => !isSettled(q)).length;
   return (
     <div className={`conclusion ${reveal ? 'reveal' : ''}`}>
-      {(outdated || unread > 0) && (
+      {(laterFailed || outdated || unread > 0) && (
         <div className="note" style={{ marginTop: 20 }}>
           <CircleAlert size={18} />
-          <span>{outdated ? t('ai.outdated') : t('ai.unread', { count: unread })}</span>
+          <span>{laterFailed ? t('ai.laterFailed') : outdated ? t('ai.outdated') : t('ai.unread', { count: unread })}</span>
           <Button small onClick={onRun}>{t('ai.rerun')}</Button>
         </div>
       )}

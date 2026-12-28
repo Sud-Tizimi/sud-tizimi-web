@@ -18,7 +18,7 @@ const refresh = (...keys: unknown[][]) =>
   Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 
 /** A case change touches its page, the list in the rail, and the document library. */
-const refreshCase = (id: string | null) =>
+export const refreshCase = (id: string | null) =>
   refresh(['cases'], ['documents'], ...(id ? [['case', id]] : []));
 
 // --- Cases ---------------------------------------------------------------
@@ -31,12 +31,14 @@ export const useCases = () =>
   });
 
 export const useCase = (id: string) =>
-  useQuery({ queryKey: ['case', id], queryFn: () => api<Case>(`/api/cases/${id}`) });
+  // The judge and the assistant work on it at the same time.
+  useQuery({ queryKey: ['case', id], queryFn: () => api<Case>(`/api/cases/${id}`), refetchInterval: 10_000 });
 
 export const useCaseDocs = (id: string) =>
   useQuery({
     queryKey: ['case', id, 'documents'],
     queryFn: async () => (await api<{ documents: Doc[] }>(`/api/cases/${id}/documents`)).documents,
+    refetchInterval: 20_000,
   });
 
 export const useActivity = (id: string) =>
@@ -79,6 +81,8 @@ export const useMoveCase = (id: string) =>
       queryClient.setQueryData(['case', id], response.case);
       return refreshCase(id);
     },
+    // Most often somebody else was faster; show where the case is now.
+    onError: () => refreshCase(id),
   });
 
 export const useDeleteCase = (id: string) =>
@@ -140,13 +144,28 @@ export const useDocText = (id: string, enabled: boolean) =>
 type Target = 'cases' | 'documents';
 const analysisKey = (target: Target, id: string) => ['analysis', target, id];
 
-/** The newest run, or null when there was none. */
+/** A run that is silent this long died with its server. */
+const LONGEST_RUN_MS = 15 * 60_000;
+
+/** The run to show, newest first: a failed or unfinished one never hides an earlier result. */
+function current(records: Analysis[]): Analysis | null {
+  const [newest] = records;
+  if (!newest) return null;
+  const working = newest.status === 'running' || newest.status === 'pending';
+  const running = working && Date.now() - Date.parse(newest.startedAt) < LONGEST_RUN_MS;
+  const shown: Analysis = working && !running ? { ...newest, status: 'failed', errorMessage: 'analysis_failed' } : newest;
+  const done = records.find((r) => r.status === 'done');
+  return done && done !== newest ? { ...done, running, laterFailed: !running } : { ...shown, running };
+}
+
 export const useAnalysis = (target: Target, id: string, enabled = true) =>
   useQuery({
     queryKey: analysisKey(target, id),
     queryFn: async () =>
-      (await api<{ records: Analysis[] }>(`/api/${target}/${id}/analysis`)).records[0] ?? null,
+      current((await api<{ records: Analysis[] }>(`/api/${target}/${id}/analysis`)).records),
     enabled,
+    // Started in another window or by the other person.
+    refetchInterval: (query) => (query.state.data?.running ? 3_000 : false),
   });
 
 export const useAnalyze = (target: Target, id: string) =>

@@ -34,7 +34,7 @@ function Workspace({ id }: { id: string }) {
   const { data: docs } = useCaseDocs(id);
   const { data: analysis, isPending: analysisPending } = useAnalysis('cases', id);
   const analyze = useAnalyze('cases', id);
-  const analyzing = useIsMutating({ mutationKey: ['analyze', 'cases', id] }) > 0;
+  const analyzing = useIsMutating({ mutationKey: ['analyze', 'cases', id] }) > 0 || !!analysis?.running;
   // Set when a run finishes while the person watches; the result is then revealed step by step.
   const [justDone, setJustDone] = useState(false);
 
@@ -74,7 +74,8 @@ function Workspace({ id }: { id: string }) {
     analyze.mutate(undefined, { onSuccess: () => setJustDone(true), onError: toastUnlessStored });
   };
 
-  if (isError) return <Empty icon={FileQuestion} title={t(errorKey(error))} />;
+  // A refresh that failed is no reason to take the case off the screen.
+  if (isError && !item) return <Empty icon={FileQuestion} title={t(errorKey(error))} />;
   if (!item) return <div className="wrap"><Bones rows={5} /></div>;
 
   const facts = reasoning?.facts ?? [];
@@ -132,6 +133,7 @@ function Workspace({ id }: { id: string }) {
                   docs={docs}
                   loading={analysisPending}
                   failure={analysis?.status === 'failed' ? (analysis.errorMessage ?? 'analysis_failed') : null}
+                  laterFailed={!!analysis?.laterFailed}
                   reasoning={reasoning}
                   analyzing={analyzing}
                   reveal={justDone}

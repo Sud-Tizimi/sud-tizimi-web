@@ -27,11 +27,12 @@ from app.api.schemas.ai_analysis import (
 )
 
 from app.services.ai_law import statements as reading
-from app.services.ai_law.disputes import QUESTIONS, Point, points_of
+from app.services.ai_law.disputes import QUESTIONS, Point, points_of, sums_of, sums_where
 from app.services.ai_law.issues import issues_of
 from app.services.ai_law.money import money_in, spell
 from app.services.ai_law.signs import speaks_of
 from app.services.ai_law.statements import Record, Statement
+from app.services.ai_law.uzbek import normalize
 
 if TYPE_CHECKING:
     from app.services.ai_law.providers import LegalContextSource
@@ -236,17 +237,44 @@ def _rest_of_debt(point: Point, amounts: Sequence[AICaseTypedAmount]) -> str | N
     debts = {value for amount in amounts if amount.amount_type == "debt" for value in money_in(amount.amount)}
     if point.question.topic != "qaytarilgani" or not point.sum or len(debts) != 1:
         return None
+    if not any(sums_of(s, point.question.yes) for s in point.yes):
+        return None  # "I gave it all back" leaves nothing
     left = debts.pop() - point.sum
-    return f"To'lov tasdiqlansa, qolgan qarz {spell(left)}." if left > 0 else None
+    if left <= 0:
+        return None
+    return f"Qolgan qarz {spell(left)}." if point.status == "agreed" else f"To'lov tasdiqlansa, qolgan qarz {spell(left)}."
 
 
 def _amounts(statements: Sequence[Statement], points: Sequence[Point]) -> list[AICaseTypedAmount]:
     """Sums with what they are, the same sum counted once however it is written."""
-    paid = {s for point in points if point.question.topic == "qaytarilgani" for s in point.yes}
+    # "Gave back 20, still owes 30": only the 20 was paid.
+    paid, lent = set(), set()
+    for point in points:
+        signs = point.question.yes
+        if point.question.topic == "qaytarilgani":
+            paid |= {(s, value) for s in point.yes for value in sums_of(s, signs)}
+            paid |= {(s, value) for s in point.no for value in sums_where(s, signs)}
+        elif point.question.topic == "qarz berilgani":
+            lent |= {(s, value) for s in point.yes for value in sums_where(s, signs)}
+    kinds = {
+        (s, value): "payment" if (s, value) in paid
+        else "debt_rest" if (paid or lent) and value in sums_where(s, _LEFT)
+        else _amount_type(s.text)
+        for s in statements for value in money_in(s.text)
+    }
+    # What is left of a debt is not another debt: 45 lent, 15 returned, 30 claimed.
+    whole = max((value for (_, value), kind in kinds.items() if kind in ("debt", "debt_rest")), default=0)
+    returned = {value for _, value in paid}
+    left = {whole - part for part in (*returned, sum(returned)) if part}
+    for (statement, value), kind in kinds.items():
+        if kind == "debt_rest" and value == whole:
+            kinds[statement, value] = "debt"  # nobody names a bigger debt it could be left of
+        elif kind == "debt" and value in left and (statement, value) not in lent:
+            kinds[statement, value] = "debt_rest"
     found: dict[tuple[int, str], AICaseTypedAmount] = {}
     for statement in statements:
         for value in money_in(statement.text):
-            amount_type = "payment" if statement in paid else _amount_type(statement.text)
+            amount_type = kinds[statement, value]
             known = found.get((value, amount_type))
             if known is None:
                 found[value, amount_type] = AICaseTypedAmount(
@@ -265,14 +293,29 @@ def _amounts(statements: Sequence[Statement], points: Sequence[Point]) -> list[A
 
 # The narrower subjects come out of the loan count: "soliq qarzi" is a tax matter.
 _SUBJECTS = {
-    "family": ("aliment", "nikoh", "ajrash", "farzand", "алимент", "брак !браке", "развод", "супруг"),
+    "family": ("aliment", "nikoh", "ajrash", "farzand", "алимент", "развод", "супруг",
+               # "брак" alone is also a defect of a product.
+               "расторг брак", "расторж брак", "вступил брак", "заключил брак", "зарегистрирован брак"),
     "labor": ("ish haqi", "oylig", "ishdan bo'shat", "ishga tikla", "mehnat shartnoma", "ish beruvchi", "зарплат", "уволи", "уволен", "трудов"),
     "tax": ("soliq", "налог"),
     "civil_debt": tuple(
         f"{word} !soliq !soliqni !aliment"
-        for word in ("qarz", "qarzga", "tilxat", "kredit", "долг", "задолж", "займ", "расписк")
+        for word in (
+            "qarz", "qarzga", "tilxat", "kredit", "задолж", "займ", "расписк",
+            "долг$", "долга$", "долгу$", "долгом$", "долге$", "долги$", "долгов$",  # not "долгое время"
+        )
     ),
 }
+_DAMAGE = ("zarar", "ziyon", "shikast", "ущерб", "поврежд", "затоп", "залил")
+# Words of a real loan; "I borrowed to repair the car" has none of them.
+_LOAN = ("qarz undir", "qarz qaytar", "qarz shartnoma", "tilxat", "взыскать долг", "вернуть долг", "расписк", "займ")
+# "Qolgan 30 000 000 so'm", "остаток долга".
+_LEFT = ("qolgan", "qoldi$", "qoldiq", "qoldig'", "остал", "остат", "оставш")
+_RETURN = r"(?:qaytar|to'la|vern|vozvra|pogas|viplat)"
+_MONTH = (
+    r"(?:yanvar|fevral|mart|aprel|may|iyun|iyul|avgust|sentabr|sentyabr|oktabr|oktyabr|noyabr|dekabr)"
+)
+_DAY = rf"(?:\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{2,4}}|\d{{1,2}}\s*-?\s*{_MONTH}|\d{{1,2}}\s*-?\s*(?:kun|oy|yil|hafta|dn|mesyats|god))"
 _DISPUTES = {
     "civil_debt": "qarzni undirish",
     "family": "oilaviy munosabatlar",
@@ -552,6 +595,9 @@ def _candidate_domains(
     # Every sentence that names the subject of a dispute votes for it. "Did not pay"
     # alone does not: wages, tax and loans can all be unpaid.
     votes = {domain: sum(speaks_of(s.text, words) for s in statements) for domain, words in _SUBJECTS.items()}
+    damage = sum(speaks_of(s.text, _DAMAGE) for s in statements)
+    if damage >= votes["civil_debt"] and not any(speaks_of(s.text, _LOAN) for s in statements):
+        votes["civil_debt"] = 0  # better no answer than the law of loans for a flooded flat
     most = max(votes.values())
     for domain, count in votes.items():
         # One passing mention next to a clear dispute is not a second dispute.
@@ -617,6 +663,13 @@ _DOMAIN_TERMS = {
 }
 
 
+def _names_deadline(sentence: str) -> bool:
+    """"5-sentabrgacha qaytarishi kerak", "обязался вернуть до 5 сентября"; not the day it was paid."""
+    text = normalize(sentence)
+    until = rf"{_DAY}\w*gacha|{_DAY}[^.]{{0,20}}\b(?:gacha|qadar|ichida|muddat)|muddat\w*[^.]{{0,20}}{_DAY}|\b(?:do|ne pozdn\w+|srok\w*|v techeni\w+)\s[^.]{{0,20}}{_DAY}"
+    return bool(re.search(_RETURN, text) and re.search(until, text))
+
+
 def _uncertainties(
     primary_domain: str,
     documents: Sequence[AICaseDocumentInput],
@@ -630,7 +683,7 @@ def _uncertainties(
     if primary_domain == "civil_debt":
         if not re.search(r"shartnoma|tilxat|шартнома|тилхат|договор|расписк", text):
             gaps.append("Qarzni tasdiqlovchi shartnoma yoki tilxat topilmadi.")
-        if not re.search(r"\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|muddat|срок", text):
+        if not any(_names_deadline(statement.text) for record in records for statement in record.statements):
             gaps.append("Qarzni qaytarish muddati aniqlanmadi.")
     if primary_domain == "criminal_property":
         if not grouped_events.get("ownership"):

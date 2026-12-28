@@ -48,7 +48,7 @@ ISSUES = (
           PAID,
           ("FK:257", "FPK:72")),
     Issue((DEBT,), "Pul olinmagani yoki kam olingani haqida bahs",
-          ("pul olmagan", "pulni olmagan", "kam olgan", "не получал", "деньги не получ"),
+          ("pul olmagan", "pulni olmagan", "qarz olmagan", "pul olmadi", "pulni olmadi", "qarz olmadi", "kam olgan", "не получал", "не занимал", "деньги не получ"),
           ("FK:737",)),
     Issue((DEBT,), "Foiz, neustoyka yoki penya talabi",
           ("foiz", "penya", "neustoyka", "процент", "неустойк", "пеня", "пени"),

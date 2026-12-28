@@ -135,7 +135,6 @@ async def reopen(
     session: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> StatusTransitionResponse:
-    """Reserved for Phase B UI. No-op on notifications, no activity row."""
     case = await case_service.reopen_case(session, case_id=case_id, actor=user)
     await session.commit()
     return StatusTransitionResponse(case=CaseResponse.model_validate(case))
